@@ -95,7 +95,7 @@ export class MailService {
       html: `
         <h2>Скидання паролю</h2>
         <p>Ви отримали цей лист, тому що надійшов запит на скидання паролю для вашого акаунта IS Fleet.</p>
-        <p>Перейдіть по посиланню, щоб задати новий пароль. Посилання дійсне протягом 1 години:</p>
+        <p>Перейдіть по посиланню, щоб задати новий пароль. Посилання дійсне протягом 30 хвилин:</p>
         <p><a href="${resetLink}">${resetLink}</a></p>
         <p>Якщо ви не запитували скидання — просто проігноруйте цей лист.</p>
       `,
@@ -197,7 +197,7 @@ export class MailService {
       )
       .join('');
     await this.send({
-      to: this.config.get<string>('SALES_EMAIL') ?? 'isfleet.eu@gmail.com',
+      to: this.config.get<string>('SALES_EMAIL') ?? 'info@isfleet.eu',
       replyTo,
       subject: oneLine(subject),
       html: rows,

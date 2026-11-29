@@ -1277,6 +1277,21 @@ describe('AuthService', () => {
       expect(prisma.passwordResetToken.create).toHaveBeenCalled();
     });
 
+    it('token lives 30 minutes, and a bare request never ends sessions', async () => {
+      prisma.user.findUnique.mockResolvedValue(userRow({ role: 'MANAGER' }));
+      const before = Date.now();
+      await service.requestPasswordReset('x@y.co');
+      const exp = (
+        prisma.passwordResetToken.create.mock.calls[0][0].data
+          .expiresAt as Date
+      ).getTime();
+      expect(exp - before).toBeGreaterThan(29 * 60_000);
+      expect(exp - before).toBeLessThanOrEqual(31 * 60_000);
+      // Anyone knowing the email can ask — that must not sign the owner out.
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(disconnectSockets).not.toHaveBeenCalled();
+    });
+
     it('stores only the hash; the raw token goes out in the link', async () => {
       prisma.user.findUnique.mockResolvedValue(userRow({ role: 'MANAGER' }));
       await service.requestPasswordReset('x@y.co');
@@ -1352,6 +1367,125 @@ describe('AuthService', () => {
 
       await service.resetPassword('tok', 'newpw');
 
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'u1', expiresAt: { gt: expect.any(Date) } },
+        data: { revokedAt: expect.any(Date), expiresAt: expect.any(Date) },
+      });
+      expect(disconnectSockets).toHaveBeenCalledWith('u1');
+    });
+  });
+
+  // ─── change password / sign out everywhere ──────────────────────────────────
+  describe('changePassword', () => {
+    const live = {
+      id: 'u1',
+      password: 'oldhash',
+      isActive: true,
+      deletedAt: null,
+    };
+
+    it('rejects a wrong current password and changes nothing', async () => {
+      prisma.user.findUnique.mockResolvedValue(live);
+      mockedBcrypt.compare.mockResolvedValue(false as never);
+      await expect(
+        service.changePassword('u1', 'bad', 'brand-new-pass-1'),
+      ).rejects.toThrow('errors.currentPasswordWrong');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects the same password again', async () => {
+      prisma.user.findUnique.mockResolvedValue(live);
+      mockedBcrypt.compare.mockResolvedValue(true as never);
+      await expect(
+        service.changePassword('u1', 'same-pass-12345', 'same-pass-12345'),
+      ).rejects.toThrow('errors.newPasswordSame');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('stores the new hash and ends every session but the caller own', async () => {
+      prisma.user.findUnique.mockResolvedValue(live);
+      mockedBcrypt.compare.mockResolvedValue(true as never);
+      mockedBcrypt.hash.mockResolvedValue('newhash' as never);
+      prisma.refreshToken.findUnique.mockResolvedValue({
+        id: 'keep1',
+        userId: 'u1',
+      });
+
+      await service.changePassword('u1', 'old-pass-12345', 'new-pass-12345', 'raw');
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'u1' },
+        data: { password: 'newhash' },
+      });
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: {
+          userId: 'u1',
+          expiresAt: { gt: expect.any(Date) },
+          id: { not: 'keep1' },
+        },
+        data: { revokedAt: expect.any(Date), expiresAt: expect.any(Date) },
+      });
+      expect(disconnectSockets).toHaveBeenCalledWith('u1');
+      // a reset link requested before the change is dead too
+      expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'u1', usedAt: null },
+        data: { usedAt: expect.any(Date) },
+      });
+    });
+
+    it('ends ALL sessions when no own refresh token is presented', async () => {
+      prisma.user.findUnique.mockResolvedValue(live);
+      mockedBcrypt.compare.mockResolvedValue(true as never);
+      mockedBcrypt.hash.mockResolvedValue('newhash' as never);
+      await service.changePassword('u1', 'old-pass-12345', 'new-pass-12345');
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'u1', expiresAt: { gt: expect.any(Date) } },
+        data: { revokedAt: expect.any(Date), expiresAt: expect.any(Date) },
+      });
+    });
+
+    it('does not spare a refresh token that belongs to someone else', async () => {
+      prisma.user.findUnique.mockResolvedValue(live);
+      mockedBcrypt.compare.mockResolvedValue(true as never);
+      mockedBcrypt.hash.mockResolvedValue('newhash' as never);
+      prisma.refreshToken.findUnique.mockResolvedValue({
+        id: 'other',
+        userId: 'u2',
+      });
+      await service.changePassword('u1', 'old-pass-12345', 'new-pass-12345', 'raw');
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'u1', expiresAt: { gt: expect.any(Date) } },
+        data: expect.any(Object),
+      });
+    });
+  });
+
+  describe('revokeAllSessions', () => {
+    it('refuses without a refresh token (never by email alone)', async () => {
+      await expect(service.revokeAllSessions(undefined)).rejects.toThrow();
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown or expired token', async () => {
+      prisma.refreshToken.findUnique.mockResolvedValue(null);
+      await expect(service.revokeAllSessions('x')).rejects.toThrow();
+      prisma.refreshToken.findUnique.mockResolvedValue({
+        userId: 'u1',
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      await expect(service.revokeAllSessions('x')).rejects.toThrow();
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('ends every session of the owner of the token and drops sockets', async () => {
+      prisma.refreshToken.findUnique.mockResolvedValue({
+        userId: 'u1',
+        expiresAt: new Date(Date.now() + 1000),
+      });
+      await expect(service.revokeAllSessions('raw')).resolves.toEqual({
+        ok: true,
+      });
       expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
         where: { userId: 'u1', expiresAt: { gt: expect.any(Date) } },
         data: { revokedAt: expect.any(Date), expiresAt: expect.any(Date) },

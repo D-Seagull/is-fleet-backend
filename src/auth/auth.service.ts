@@ -41,7 +41,7 @@ const MANAGER_CODE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 // can both be pending (the driver asks for an SMS on the way to the code
 // screen after the manager has already dictated one).
 const OTP_MAX_PENDING = 5;
-const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 // Drivers sign in by code, which may not reach them abroad — so their
 // session lives longer. Sliding: every rotation starts a fresh 90 days.
@@ -466,6 +466,89 @@ export class AuthService {
       });
     }
     return { ok: true };
+  }
+
+  /**
+   * Sign out everywhere — revoke every refresh token of the user the PRESENTED
+   * refresh token belongs to. Authenticated by that token (cookie / body), so
+   * it also works on a cold start when the in-memory access token is gone.
+   * It must never run on a bare email: whoever knows an address could keep
+   * the owner signed out for ever. Short-lived access tokens (15 min) end on
+   * their own; live sockets are dropped now.
+   */
+  async revokeAllSessions(rawRefresh: string | undefined) {
+    if (!rawRefresh) throw new UnauthorizedException('errors.noAccess');
+    const record = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: this.hashToken(rawRefresh) },
+      select: { userId: true, expiresAt: true },
+    });
+    if (!record || record.expiresAt.getTime() < Date.now()) {
+      throw new UnauthorizedException('errors.noAccess');
+    }
+    await this.endAllSessions(record.userId);
+    return { ok: true };
+  }
+
+  /**
+   * Change the password of a signed-in user. Needs the current password (a
+   * stolen access token alone is not enough), and ends every OTHER session —
+   * the one making the change (its refresh token, if presented) stays.
+   */
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    currentRefresh?: string,
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, password: true, isActive: true, deletedAt: true },
+    });
+    if (!user?.password || !user.isActive || user.deletedAt) {
+      throw new UnauthorizedException('errors.noAccess');
+    }
+    if (!(await bcrypt.compare(currentPassword, user.password))) {
+      throw new BadRequestException('errors.currentPasswordWrong');
+    }
+    if (currentPassword === newPassword) {
+      throw new BadRequestException('errors.newPasswordSame');
+    }
+    const hash = await bcrypt.hash(newPassword, 10);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { password: hash },
+    });
+
+    // Keep only the caller's own refresh token (if it is really theirs).
+    const keep = currentRefresh
+      ? await this.prisma.refreshToken.findUnique({
+          where: { tokenHash: this.hashToken(currentRefresh) },
+          select: { id: true, userId: true },
+        })
+      : null;
+    await this.endAllSessions(userId, keep?.userId === userId ? keep.id : null);
+    // A reset link requested earlier must not outlive the password it targeted.
+    await this.prisma.passwordResetToken.updateMany({
+      where: { userId, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return { ok: true };
+  }
+
+  /** Expire every live refresh token of a user (optionally sparing one). */
+  private async endAllSessions(userId: string, exceptId: string | null = null) {
+    const now = new Date();
+    await this.prisma.refreshToken.updateMany({
+      // Not `revokedAt: null`: a token rotated seconds ago is "revoked" yet
+      // still honoured by refresh()'s grace window — expire it too.
+      where: {
+        userId,
+        expiresAt: { gt: now },
+        ...(exceptId ? { id: { not: exceptId } } : {}),
+      },
+      data: { revokedAt: now, expiresAt: now },
+    });
+    this.gateway.disconnectSockets(userId);
   }
   async getMe(userId: string) {
     return this.prisma.user.findUnique({
