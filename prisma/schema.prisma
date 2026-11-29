@@ -1062,3 +1062,12 @@ enum BillingStatus {
   OVERDUE
   DEACTIVATED
 }
+
+/// Platform-wide settings, one row per key (platform ADMIN edits them in
+/// "App settings"). Read publicly via GET /app-settings — the login page
+/// needs e.g. the logo theme before anyone signs in. Never store secrets here.
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

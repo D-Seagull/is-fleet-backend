@@ -30,6 +30,7 @@ import { ReactionsModule } from './reactions/reactions.module';
 import { ChatModule } from './chat/chat.module';
 import { BugReportsModule } from './bug-reports/bug-reports.module';
 import { SignupModule } from './signup/signup.module';
+import { AppSettingsModule } from './app-settings/app-settings.module';
 import { HealthController } from './health/health.controller';
 import { validateEnv } from './config/env.validation';
 
@@ -73,6 +74,7 @@ import { validateEnv } from './config/env.validation';
     ChatModule,
     BugReportsModule,
     SignupModule,
+    AppSettingsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
