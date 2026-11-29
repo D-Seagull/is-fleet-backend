@@ -26,6 +26,7 @@ import { RequestOtpDto } from './dto/request-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { authThrottle, clientIp } from '../common/throttle';
@@ -238,6 +239,46 @@ export class AuthController {
     await this.AuthService.revokeRefresh(raw);
     this.clearRefreshCookie(res);
     return { ok: true };
+  }
+
+  // Sign out on every device. Authenticated by the presented refresh token
+  // (never by an email), see AuthService.revokeAllSessions.
+  @Throttle(authThrottle('token', 10, 30))
+  @Post('logout-all')
+  @HttpCode(HttpStatus.OK)
+  async logoutAll(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: RefreshBodyDto,
+  ) {
+    const fromCookie = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (fromCookie) assertCookieOrigin(req);
+    const result = await this.AuthService.revokeAllSessions(
+      fromCookie ?? body?.refreshToken,
+    );
+    this.clearRefreshCookie(res);
+    return result;
+  }
+
+  // Per-user budget (default tracker = verified JWT): each call is another
+  // guess at the current password.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(JwtGuard)
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  changePassword(
+    @Req() req: Request,
+    @GetUser('id') userId: string,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    const fromCookie = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (fromCookie) assertCookieOrigin(req);
+    return this.AuthService.changePassword(
+      userId,
+      dto.currentPassword,
+      dto.newPassword,
+      fromCookie ?? dto.refreshToken,
+    );
   }
 
   private setRefreshCookie(res: Response, token: string, remember: boolean) {
