@@ -9,8 +9,10 @@ import { PrismaService } from 'src/prisma/prisma.service';
  */
 export type ReplyScope =
   // `sessionId`: a quoted message must also sit in this chat session (a trip's
-  // earlier sessions belong to other participants).
-  | { trip: string; sessionId?: string }
+  // earlier sessions belong to other participants). `authorId`: the sender may
+  // still quote their OWN messages from an earlier session (a manager quoting
+  // what they wrote to the previous driver) — their words, not someone else's.
+  | { trip: string; sessionId?: string; authorId?: string }
   | { dm: [string, string] }
   | { group: string };
 
@@ -50,12 +52,13 @@ async function messageInScope(
   id: string,
 ): Promise<boolean> {
   if ('trip' in scope) {
+    const session = !scope.sessionId
+      ? {}
+      : scope.authorId
+        ? { OR: [{ sessionId: scope.sessionId }, { senderId: scope.authorId }] }
+        : { sessionId: scope.sessionId };
     return !!(await prisma.message.findFirst({
-      where: {
-        id,
-        tripId: scope.trip,
-        ...(scope.sessionId ? { sessionId: scope.sessionId } : {}),
-      },
+      where: { id, tripId: scope.trip, ...session },
       select: { id: true },
     }));
   }

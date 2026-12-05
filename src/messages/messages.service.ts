@@ -73,10 +73,11 @@ export class MessagesService {
 
     const session = await this.sessions.getActiveSessionOrThrow(dto.tripId);
 
-    // A quote must come from this trip AND this chat session (audit M1).
+    // A quote must come from this trip AND this chat session (audit M1) —
+    // except the sender's own messages from an earlier session.
     await assertReplyTargets(
       this.prisma,
-      { trip: dto.tripId, sessionId: session.id },
+      { trip: dto.tripId, sessionId: session.id, authorId: senderId },
       { messageId: dto.replyToId, documentId: dto.replyToDocumentId },
     );
 
