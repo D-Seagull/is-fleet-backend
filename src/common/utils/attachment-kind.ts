@@ -63,6 +63,31 @@ export function voicePreview(durationMs?: number | null): string {
 }
 
 /**
+ * Push body of an uploaded attachment, language-neutral like voicePreview:
+ * a voice message "🎤 0:07", a photo "📷" (+ caption, "×3" for an album), a
+ * file "📎 name" (or its caption).
+ */
+export function attachmentPreview(
+  doc: {
+    fileType: string;
+    durationMs?: number | null;
+    caption?: string | null;
+    fileName?: string | null;
+  },
+  count = 1,
+): string {
+  if (doc.fileType === 'AUDIO') return voicePreview(doc.durationMs);
+  const text = doc.caption?.trim() || '';
+  if (doc.fileType === 'PHOTO') {
+    const more = count > 1 ? ` ×${count}` : '';
+    return text ? `📷${more} ${text}` : `📷${more}`;
+  }
+  const name = text || doc.fileName?.trim() || '';
+  const more = count > 1 ? ` ×${count}` : '';
+  return name ? `📎${more} ${name}` : `📎${more}`;
+}
+
+/**
  * The same in SQL, for the raw unread / conversation queries. `alias` is the
  * table alias of a *Document row (a trusted literal, never user input).
  */

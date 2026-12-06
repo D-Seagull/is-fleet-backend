@@ -13,10 +13,7 @@ import { ReactionsService } from '../reactions/reactions.service';
 import { assertGroupAccess, type Requester } from '../common/utils/access';
 import { assertReplyTargets } from '../common/utils/reply-targets';
 import { finishBatch } from '../common/utils/batch-rollback';
-import {
-  attachmentFileType,
-  voicePreview,
-} from '../common/utils/attachment-kind';
+import { attachmentFileType, attachmentPreview } from '../common/utils/attachment-kind';
 import { PushService } from '../push/push.service';
 import { pushTitle } from '../push/push-titles';
 import { t } from '../i18n/i18n';
@@ -180,12 +177,12 @@ export class GroupMessageDocumentsService {
       this.gateway.emitNewGroupDocument(groupId, doc);
     }
 
-    // A voice message pushes the other group members, as a text message does
-    // (other attachments don't push today). The company-wide DRIVERS group
+    // Any attachment pushes the other group members, as a text message does
+    // (photos and files used to be silent — only voice rang). The company-wide DRIVERS group
     // never pushes - same as its text messages. `whenActive: 'skip'` - whoever
     // is in the app already got it over the socket.
     const first = created[0];
-    if (first?.fileType === 'AUDIO' && group.type !== 'DRIVERS') {
+    if (first && group.type !== 'DRIVERS') {
       const recipientIds = [
         ...new Set([group.createdBy, ...group.managers.map((m) => m.managerId)]),
       ].filter((id) => id !== uploadedBy);
@@ -199,7 +196,7 @@ export class GroupMessageDocumentsService {
                 fullName(first.uploader),
                 t(lang, 'push.newMessage'),
               ),
-              body: voicePreview(first.durationMs),
+              body: attachmentPreview(first, created.length),
             }),
             {
               sound: 'push_message.mp3',
@@ -214,7 +211,7 @@ export class GroupMessageDocumentsService {
             },
           )
           .catch((e: Error) =>
-            this.logger.warn(`Voice push failed: ${e.message}`),
+            this.logger.warn(`Attachment push failed: ${e.message}`),
           );
       }
     }

@@ -13,10 +13,7 @@ import { ReactionsService } from '../reactions/reactions.service';
 import { assertCanMessageUser, type Requester } from '../common/utils/access';
 import { assertReplyTargets } from '../common/utils/reply-targets';
 import { finishBatch } from '../common/utils/batch-rollback';
-import {
-  attachmentFileType,
-  voicePreview,
-} from '../common/utils/attachment-kind';
+import { attachmentFileType, attachmentPreview } from '../common/utils/attachment-kind';
 import { PushService } from '../push/push.service';
 import { pushTitle } from '../push/push-titles';
 import { t } from '../i18n/i18n';
@@ -138,11 +135,11 @@ export class DirectMessageDocumentsService {
       this.gateway.emitNewDirectDocument(uploadedBy, otherUserId, doc);
     }
 
-    // A voice message pushes the other person, as a text message does (other
-    // attachments don't push today). `whenActive: 'skip'` - someone in the app
-    // already got it over the socket.
+    // Any attachment pushes the other person, as a text message does (photos
+    // and files used to be silent — only voice rang). `whenActive: 'skip'` -
+    // someone in the app already got it over the socket.
     const first = created[0];
-    if (first?.fileType === 'AUDIO') {
+    if (first) {
       void this.push
         .sendLocalizedToUsers(
           [otherUserId],
@@ -151,7 +148,7 @@ export class DirectMessageDocumentsService {
               fullName(first.uploader),
               t(lang, 'push.newMessage'),
             ),
-            body: voicePreview(first.durationMs),
+            body: attachmentPreview(first, created.length),
           }),
           {
             sound: 'push_message.mp3',
@@ -166,7 +163,7 @@ export class DirectMessageDocumentsService {
           },
         )
         .catch((e: Error) =>
-          this.logger.warn(`Voice push failed: ${e.message}`),
+          this.logger.warn(`Attachment push failed: ${e.message}`),
         );
     }
 
