@@ -3,6 +3,7 @@ import {
   parseDurationMs,
   parseWaveform,
   voicePreview,
+  attachmentPreview,
   voicePreviewSql,
 } from './attachment-kind';
 
@@ -58,7 +59,9 @@ describe('voicePreviewSql', () => {
 
 describe('parseWaveform', () => {
   it('keeps well-formed loudness values', () => {
-    expect(parseWaveform('0,10,40,100,55,3,8,20')).toBe('0,10,40,100,55,3,8,20');
+    expect(parseWaveform('0,10,40,100,55,3,8,20')).toBe(
+      '0,10,40,100,55,3,8,20',
+    );
   });
 
   it('rounds decimals and trims blanks', () => {
@@ -80,5 +83,33 @@ describe('parseWaveform', () => {
     '0;10;40;10;55;3;8;20',
   ])('gives null for %p', (raw) => {
     expect(parseWaveform(raw)).toBeNull();
+  });
+});
+
+describe('attachmentPreview', () => {
+  it('shows a voice message like voicePreview', () => {
+    expect(attachmentPreview({ fileType: 'AUDIO', durationMs: 7000 })).toBe(
+      '🎤 0:07',
+    );
+  });
+  it('shows a photo, its caption and the album size', () => {
+    expect(attachmentPreview({ fileType: 'PHOTO' })).toBe('📷');
+    expect(attachmentPreview({ fileType: 'PHOTO', caption: ' CMR ' })).toBe(
+      '📷 CMR',
+    );
+    expect(attachmentPreview({ fileType: 'PHOTO' }, 3)).toBe('📷 ×3');
+  });
+  it('shows a file by caption, else by name', () => {
+    expect(
+      attachmentPreview({ fileType: 'DOCUMENT', fileName: 'order.pdf' }),
+    ).toBe('📎 order.pdf');
+    expect(
+      attachmentPreview({
+        fileType: 'DOCUMENT',
+        fileName: 'a.pdf',
+        caption: 'Order',
+      }),
+    ).toBe('📎 Order');
+    expect(attachmentPreview({ fileType: 'DOCUMENT' })).toBe('📎');
   });
 });

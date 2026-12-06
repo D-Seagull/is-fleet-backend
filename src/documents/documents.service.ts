@@ -18,10 +18,7 @@ import {
 } from '../common/utils/access';
 import { assertReplyTargets } from '../common/utils/reply-targets';
 import { finishBatch } from '../common/utils/batch-rollback';
-import {
-  attachmentFileType,
-  voicePreview,
-} from '../common/utils/attachment-kind';
+import { attachmentFileType, voicePreview, attachmentPreview } from '../common/utils/attachment-kind';
 import { PushService } from '../push/push.service';
 import { pushTitle } from '../push/push-titles';
 import { t } from '../i18n/i18n';
@@ -191,27 +188,33 @@ export class DocumentsService {
       );
     }
 
-    // A voice message pushes the other chat participant, as a text message
-    // does (other attachments don't push today). `whenActive: 'skip'` - whoever
-    // is in the app already got it over the socket.
-    if (first?.fileType === 'AUDIO') void this.pushVoice(first);
+    // Any attachment pushes the other chat participant, as a text message
+    // does (photos and files used to be silent — only voice rang).
+    // `whenActive: 'skip'` - whoever is in the app already got it over the socket.
+    if (first) void this.pushAttachment(first, created.length);
 
     return created;
   }
 
-  private async pushVoice(doc: {
-    id: string;
-    uploadedBy: string;
-    durationMs: number | null;
-    uploader: { firstName: string | null; lastName: string | null } | null;
-    trip: {
+  private async pushAttachment(
+    doc: {
       id: string;
-      companyId: string | null;
-      driverId: string | null;
-      managerId: string | null;
-      truck: { id: string; plate: string } | null;
-    } | null;
-  }) {
+      uploadedBy: string;
+      fileType: string;
+      fileName: string | null;
+      caption: string | null;
+      durationMs: number | null;
+      uploader: { firstName: string | null; lastName: string | null } | null;
+      trip: {
+        id: string;
+        companyId: string | null;
+        driverId: string | null;
+        managerId: string | null;
+        truck: { id: string; plate: string } | null;
+      } | null;
+    },
+    count: number,
+  ) {
     try {
       const trip = doc.trip;
       if (!trip) return;
@@ -232,7 +235,7 @@ export class DocumentsService {
         [recipientId],
         (lang) => ({
           title: pushTitle.trip(plate, senderName, t(lang, 'push.newMessage')),
-          body: voicePreview(doc.durationMs),
+          body: attachmentPreview(doc, count),
         }),
         {
           sound: 'push_message.mp3',
@@ -248,7 +251,7 @@ export class DocumentsService {
         },
       );
     } catch (e) {
-      this.logger.warn(`Voice push failed: ${(e as Error).message}`);
+      this.logger.warn(`Attachment push failed: ${(e as Error).message}`);
     }
   }
 

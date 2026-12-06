@@ -96,9 +96,9 @@ describe('DocumentsService — voice message push', () => {
     });
   });
 
-  it('does not push for other attachments (photos, files)', async () => {
+  it('pushes photos too (they used to be silent)', async () => {
     await upload('PHOTO');
-    expect(push.sendLocalizedToUsers).not.toHaveBeenCalled();
+    expect(push.sendLocalizedToUsers).toHaveBeenCalledTimes(1);
   });
 
   it('does not push a driver who has moved to another company', async () => {
