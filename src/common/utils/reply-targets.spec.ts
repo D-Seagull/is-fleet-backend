@@ -48,6 +48,33 @@ describe('assertReplyTargets', () => {
     });
   });
 
+  it('trip + session: only this session, or the sender’s own older messages', async () => {
+    const prisma = mockPrisma();
+    prisma.message.findFirst.mockResolvedValue({ id: 'm1' });
+    await assertReplyTargets(
+      asPrisma(prisma),
+      { trip: 't1', sessionId: 's2', authorId: 'mgr' },
+      { messageId: 'm1' },
+    );
+    expect(prisma.message.findFirst.mock.calls[0][0].where).toEqual({
+      id: 'm1',
+      tripId: 't1',
+      OR: [{ sessionId: 's2' }, { senderId: 'mgr' }],
+    });
+
+    // Without an author the session stays strict.
+    await assertReplyTargets(
+      asPrisma(prisma),
+      { trip: 't1', sessionId: 's2' },
+      { messageId: 'm1' },
+    );
+    expect(prisma.message.findFirst.mock.calls[1][0].where).toEqual({
+      id: 'm1',
+      tripId: 't1',
+      sessionId: 's2',
+    });
+  });
+
   it('trip: a file of the same trip is fine', async () => {
     const prisma = mockPrisma();
     prisma.tripDocument.findFirst.mockResolvedValue({ id: 'd1' });
