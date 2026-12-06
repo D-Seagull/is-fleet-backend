@@ -41,4 +41,60 @@ describe('AppSettingsService', () => {
     expect(gateway.broadcast).toHaveBeenCalledWith({ logoTheme: 'christmas' });
     await expect(service.get()).resolves.toEqual({ logoTheme: 'christmas' });
   });
+
+  describe('landing revalidate', () => {
+    const env = { ...process.env };
+    const realFetch = global.fetch;
+    const flush = () => new Promise((r) => setImmediate(r));
+    let fetchMock: jest.Mock;
+
+    beforeEach(() => {
+      fetchMock = jest.fn();
+      global.fetch = fetchMock as never;
+      process.env.LANDING_REVALIDATE_URL = 'https://landing.test/api/revalidate';
+      process.env.LANDING_REVALIDATE_SECRET = 's3cret';
+    });
+    afterEach(() => {
+      process.env = { ...env };
+      global.fetch = realFetch;
+    });
+
+    it('calls the landing after a PATCH', async () => {
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+      const { service } = make();
+      await service.update({ logoTheme: 'christmas' });
+      await flush();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://landing.test/api/revalidate');
+      expect(init.method).toBe('POST');
+      expect(init.headers).toEqual({ Authorization: 'Bearer s3cret' });
+    });
+
+    it('a landing that is down does not break the PATCH', async () => {
+      fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+      const { service, gateway } = make();
+      await expect(service.update({ logoTheme: 'christmas' })).resolves.toEqual({
+        logoTheme: 'christmas',
+      });
+      await flush();
+      expect(gateway.broadcast).toHaveBeenCalled();
+      await expect(service.revalidateLanding()).resolves.toBeUndefined();
+    });
+
+    it('a non-2xx answer is only logged', async () => {
+      fetchMock.mockResolvedValue({ ok: false, status: 401 });
+      const { service } = make();
+      await expect(service.revalidateLanding()).resolves.toBeUndefined();
+    });
+
+    it('makes no call when the env vars are unset', async () => {
+      delete process.env.LANDING_REVALIDATE_URL;
+      delete process.env.LANDING_REVALIDATE_SECRET;
+      const { service } = make();
+      await service.update({ logoTheme: 'standard' });
+      await flush();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
 });

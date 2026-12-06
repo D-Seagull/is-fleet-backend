@@ -79,6 +79,16 @@ class EnvironmentVariables {
   })
   LANDING_URL?: string;
 
+  // Optional pair: after an admin changes the logo theme, POST here (Bearer secret) so the
+  // landing re-renders its static pages. Unset = no call (the landing refreshes every 10 min).
+  @IsOptional()
+  @IsUrl(URL_OPTS, { message: 'LANDING_REVALIDATE_URL must be an http(s) URL' })
+  LANDING_REVALIDATE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  LANDING_REVALIDATE_SECRET?: string;
+
   // ── Optional, but must be well-formed when set ──
   @IsOptional()
   @IsUrl({ require_protocol: true, protocols: ['https'] })
