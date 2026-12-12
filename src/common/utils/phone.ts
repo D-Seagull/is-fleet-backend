@@ -18,7 +18,12 @@ export function normalizePhone(input: string): string | null {
  * App Store review was rejected over exactly this (2026-12-12).
  */
 export function stripPhoneFormatting({ value }: { value: unknown }): unknown {
-  return typeof value === 'string' ? value.replace(/[\s\-().]/g, '') : value;
+  if (typeof value !== 'string') return value;
+  const cleaned = value.replace(/[\s\-().]/g, '');
+  // The phone field starts as "+48"; pasting a full "+48500000000" gives
+  // "+48+48500000000". A later "+" starts the real number — keep from there.
+  const lastPlus = cleaned.lastIndexOf('+');
+  return lastPlus > 0 ? cleaned.slice(lastPlus) : cleaned;
 }
 
 /**

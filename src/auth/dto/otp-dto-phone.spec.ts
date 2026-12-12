@@ -9,7 +9,14 @@ const run = (metatype: unknown, value: object) =>
 
 describe('OTP DTOs — phone as people type it', () => {
   // App Store review typed the app's own placeholder format and got a 400.
-  it.each(['+48 500 000 000', '+48-500-000-000', '+48 (500) 000.000', ' +48500000000 '])(
+  it.each([
+    '+48 500 000 000',
+    '+48-500-000-000',
+    '+48 (500) 000.000',
+    ' +48500000000 ',
+    '+48+48500000000', // pasted over the prefilled "+48"
+    '+48+48 500 000 000',
+  ])(
     'request-otp accepts %p as +48500000000',
     async (phone) => {
       await expect(run(RequestOtpDto, { phone })).resolves.toMatchObject({
