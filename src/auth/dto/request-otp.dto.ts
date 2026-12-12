@@ -1,6 +1,9 @@
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { stripPhoneFormatting } from '../../common/utils/phone';
 
 export class RequestOtpDto {
+  @Transform(stripPhoneFormatting)
   @IsString()
   // E.164-ish: optional plus, 8–16 digits.
   @Matches(/^\+?\d{8,16}$/, {
