@@ -160,6 +160,8 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.truckHasNoDriver': 'На цій вантажівці немає водія',
     'errors.targetTruckBusy': 'На цій вантажівці вже є активний рейс',
     'errors.truckPlateExists': 'Вантажівка з таким номером уже існує',
+    'errors.reassignTruckInvalid': 'Некоректна третя вантажівка для переназначення',
+    'errors.reassignTruckBusy': 'На третій вантажівці вже є активний рейс',
     'errors.userNameExists':
       'Користувач з таким імʼям і прізвищем уже є в компанії',
     'errors.userNameExistsInactive':
@@ -318,6 +320,8 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.targetTruckBusy': 'This truck already has an active trip',
     'errors.truckPlateExists': 'A truck with this plate already exists',
     'errors.userNameExists':
+    'errors.reassignTruckInvalid': 'Invalid third truck for reassignment',
+    'errors.reassignTruckBusy': 'The third truck already has an active trip',
       'A user with this first and last name already exists in the company',
     'errors.userNameExistsInactive':
       'A user with this first and last name already exists in the company but is deactivated — activate them instead',
@@ -485,6 +489,8 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.truckPlateExists':
       'Pojazd o tym numerze rejestracyjnym już istnieje',
     'errors.userNameExists':
+    'errors.reassignTruckInvalid': 'Nieprawidłowy trzeci pojazd do przeniesienia',
+    'errors.reassignTruckBusy': 'Trzeci pojazd ma już aktywną trasę',
       'Użytkownik o tym imieniu i nazwisku już istnieje w firmie',
     'errors.userNameExistsInactive':
       'Użytkownik o tym imieniu i nazwisku już istnieje w firmie, ale jest dezaktywowany — aktywuj go',
@@ -648,6 +654,8 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.userNameExists':
       'Naudotojas su tokiu vardu ir pavarde įmonėje jau yra',
     'errors.userNameExistsInactive':
+    'errors.reassignTruckInvalid': 'Netinkama trečia transporto priemonė perskyrimui',
+    'errors.reassignTruckBusy': 'Trečia transporto priemonė jau turi aktyvų reisą',
       'Naudotojas su tokiu vardu ir pavarde įmonėje jau yra, bet yra deaktyvuotas — aktyvuokite jį',
     'errors.companyDeactivated':
       'Įmonė deaktyvuota — pakeitimai laikinai negalimi',
@@ -814,6 +822,8 @@ const messages: Record<Locale, Record<string, string>> = {
       'Пользователь с таким именем и фамилией уже есть в компании',
     'errors.userNameExistsInactive':
       'Пользователь с таким именем и фамилией уже есть в компании, но деактивирован — активируйте его',
+    'errors.reassignTruckInvalid': 'Некорректная третья машина для переназначения',
+    'errors.reassignTruckBusy': 'На третьей машине уже есть активный рейс',
     'errors.companyDeactivated':
       'Компания деактивирована — изменения временно недоступны',
     'errors.driverExistsElsewhere':

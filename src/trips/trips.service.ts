@@ -668,14 +668,67 @@ export class TripsService {
       throw new BadRequestException('errors.truckHasNoDriver');
     }
 
-    await this.moveTripToTruck(
-      trip.id,
-      target.id,
-      target.currentDriverId,
-      trip.driverId,
-      actor.id,
-      trip.companyId,
-    );
+    // REASSIGN: зустрічний рейс їде на третю машину. Усі перевірки — ДО будь-якої
+    // зміни, щоб відмова не лишала половину перенесень.
+    let thirdTruck: {
+      id: string;
+      plate: string;
+      currentDriverId: string;
+    } | null = null;
+    if (blocking && dto.onConflict === 'REASSIGN') {
+      thirdTruck = await this.resolveReassignTruck(
+        dto.reassignToTruckId,
+        trip.companyId,
+        [target.id, sourceTruckId],
+      );
+    }
+
+    if (blocking && thirdTruck) {
+      // Обидва рейси міняються одним атомарним записом: або обидва, або жоден.
+      const [movedTrip, movedBlocking] = await this.prisma.$transaction([
+        this.prisma.trip.update({
+          where: { id: trip.id },
+          data: {
+            truckId: target.id,
+            driverId: target.currentDriverId,
+            status: 'ASSIGNED',
+          },
+          include: tripInclude,
+        }),
+        this.prisma.trip.update({
+          where: { id: blocking.id },
+          data: {
+            truckId: thirdTruck.id,
+            driverId: thirdTruck.currentDriverId,
+            status: 'ASSIGNED',
+          },
+          include: tripInclude,
+        }),
+      ]);
+      await this.afterTripMoved(
+        movedTrip,
+        target.currentDriverId,
+        trip.driverId,
+        actor.id,
+        trip.companyId,
+      );
+      await this.afterTripMoved(
+        movedBlocking,
+        thirdTruck.currentDriverId,
+        blocking.driverId,
+        actor.id,
+        trip.companyId,
+      );
+    } else {
+      await this.moveTripToTruck(
+        trip.id,
+        target.id,
+        target.currentDriverId,
+        trip.driverId,
+        actor.id,
+        trip.companyId,
+      );
+    }
 
     if (blocking && dto.onConflict === 'SWAP') {
       await this.moveTripToTruck(
@@ -782,6 +835,22 @@ export class TripsService {
         ? [
             this.prisma.truck.update({
               where: { id: targetTruck.id },
+    if (blocking && thirdTruck) {
+      notifyTruckSwapped(blocking.managerId, {
+        tripId: blocking.id,
+        truckId: thirdTruck.id,
+        plate: thirdTruck.plate,
+        title: blocking.title,
+      });
+      // Власність третьої машини не чіпаємо, але її список у менеджерів
+      // компанії змінився (на ній зʼявився рейс).
+      this.gateway.server.to(`company-${trip.companyId}`).emit('truckChanged', {
+        truckId: thirdTruck.id,
+        previousTruckId: target.id,
+        newDriverId: null,
+        previousDriverId: null,
+      });
+    }
               data: { managerId: targetManagerId },
             }),
           ]
@@ -983,7 +1052,70 @@ export class TripsService {
           .to(updated.managerId)
           .emit('tripUnreadChanged', signal);
       }
+    return this.afterTripMoved(
+      updated,
+      newDriverId,
+      previousDriverId,
+      triggeredById,
+      companyId,
+    );
+  }
+
+  /**
+   * Третя машина для REASSIGN: з тієї ж компанії, активна, з водієм, не
+   * цільова й не вихідна, і без власного активного рейсу. Ланцюжок
+   * перенесень не будуємо — зайняту машину відхиляємо.
+   */
+  private async resolveReassignTruck(
+    truckId: string | undefined,
+    companyId: string,
+    forbiddenIds: string[],
+  ) {
+    if (!truckId || forbiddenIds.includes(truckId)) {
+      throw new BadRequestException('errors.reassignTruckInvalid');
+    }
+    const truck = await this.prisma.truck.findFirst({
+      where: { id: truckId, companyId, isActive: true },
+      select: { id: true, plate: true, currentDriverId: true },
+    });
+    if (!truck) throw new NotFoundException('errors.truckNotFound');
+    if (!truck.currentDriverId) {
+      throw new BadRequestException('errors.truckHasNoDriver');
+    }
+    const busy = await this.prisma.trip.findFirst({
+      where: {
+        truckId: truck.id,
+        companyId,
+        deletedAt: null,
+        status: { in: [...ACTIVE_STATUSES] },
+      },
+      select: { id: true, title: true, orderNumber: true, status: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (busy) {
+      throw new ConflictException({
+        code: 'REASSIGN_TRUCK_BUSY',
+        message: 'errors.reassignTruckBusy',
+        trip: busy,
+      });
+    }
+    return {
+      id: truck.id,
+      plate: truck.plate,
+      currentDriverId: truck.currentDriverId,
+    };
+  }
       this.gateway.server
+  /** Побічні ефекти вже записаного перенесення: чат, пуші, сокети. */
+  private async afterTripMoved(
+    updated: Prisma.TripGetPayload<{ include: typeof tripInclude }>,
+    newDriverId: string,
+    previousDriverId: string,
+    triggeredById: string,
+    companyId: string,
+  ) {
+    const tripId = updated.id;
+    const truckId = updated.truckId;
         .to(`company-admin-${companyId}`)
         .emit('tripUnreadChanged', signal);
     }

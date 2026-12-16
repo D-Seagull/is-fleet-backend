@@ -900,6 +900,229 @@ describe('TripsService', () => {
       });
       expect(sessions.closeActive).toHaveBeenCalledWith('t2', 'TRIP_COMPLETED');
       // Only the moved trip gets a new session; the completed one just ends.
+
+    describe('REASSIGN (blocking trip goes to a third truck)', () => {
+      const thirdTruck = {
+        id: 'truckC',
+        plate: 'CCC333',
+        currentDriverId: 'driverC',
+      };
+      const opts = {
+        truckId: 'truckB',
+        onConflict: 'REASSIGN' as const,
+        reassignToTruckId: 'truckC',
+      };
+      /** trip.findFirst order: moved trip, blocking trip, third-truck busy check. */
+      const setup = (busy: unknown = null) => {
+        prisma.trip.findFirst
+          .mockResolvedValueOnce(tripRow)
+          .mockResolvedValueOnce(blockingTrip)
+          .mockResolvedValueOnce(busy)
+          .mockResolvedValue({ id: 't1' });
+        prisma.truck.findFirst
+          .mockResolvedValueOnce(targetTruck)
+          .mockResolvedValueOnce(thirdTruck);
+      };
+
+      it('moves both trips in ONE transaction', async () => {
+        setup();
+        prisma.$transaction.mockResolvedValueOnce([
+          movedTrip(),
+          movedTrip({ id: 't2', truckId: 'truckC', driverId: 'driverC' }),
+        ]);
+
+        await service.assignTruck('t1', 'c1', opts, admin);
+
+        const [ops] = prisma.$transaction.mock.calls[0] as [unknown[]];
+        expect(ops).toHaveLength(2);
+        expect(prisma.trip.update).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({
+            where: { id: 't1' },
+            data: { truckId: 'truckB', driverId: 'driverB', status: 'ASSIGNED' },
+          }),
+        );
+        expect(prisma.trip.update).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            where: { id: 't2' },
+            data: { truckId: 'truckC', driverId: 'driverC', status: 'ASSIGNED' },
+          }),
+        );
+        // Each trip keeps its own chat: a new session per moved trip.
+        expect(sessions.closeAndOpenNew).toHaveBeenCalledTimes(2);
+        expect(push.sendLocalizedToUsers).toHaveBeenCalledWith(
+          ['driverC'],
+          expect.any(Function),
+          expect.objectContaining({
+            data: expect.objectContaining({ type: 'NEW_TRIP', tripId: 't2' }),
+          }),
+        );
+      });
+
+      it.each([
+        ['same as the target truck', 'truckB'],
+        ['same as the current truck', 'truckA'],
+        ['missing', undefined],
+      ])('rejects a third truck that is %s', async (_n, id) => {
+        prisma.trip.findFirst
+          .mockResolvedValueOnce(tripRow)
+          .mockResolvedValueOnce(blockingTrip);
+        prisma.truck.findFirst.mockResolvedValueOnce(targetTruck);
+
+        await expect(
+          service.assignTruck(
+            't1',
+            'c1',
+            { ...opts, reassignToTruckId: id },
+            admin,
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(prisma.trip.update).not.toHaveBeenCalled();
+      });
+
+      it('rejects an inactive / foreign-company truck (not found in scope)', async () => {
+        prisma.trip.findFirst
+          .mockResolvedValueOnce(tripRow)
+          .mockResolvedValueOnce(blockingTrip);
+        prisma.truck.findFirst
+          .mockResolvedValueOnce(targetTruck)
+          .mockResolvedValueOnce(null);
+
+        await expect(
+          service.assignTruck('t1', 'c1', opts, admin),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(prisma.truck.findFirst).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            where: { id: 'truckC', companyId: 'c1', isActive: true },
+          }),
+        );
+        expect(prisma.trip.update).not.toHaveBeenCalled();
+      });
+
+      it('rejects a third truck without a driver', async () => {
+        prisma.trip.findFirst
+          .mockResolvedValueOnce(tripRow)
+          .mockResolvedValueOnce(blockingTrip);
+        prisma.truck.findFirst
+          .mockResolvedValueOnce(targetTruck)
+          .mockResolvedValueOnce({ ...thirdTruck, currentDriverId: null });
+
+        await expect(
+          service.assignTruck('t1', 'c1', opts, admin),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(prisma.trip.update).not.toHaveBeenCalled();
+      });
+
+      it('answers 409 when the third truck is busy, without chaining', async () => {
+        setup({ id: 't3', title: 'Load C', orderNumber: null, status: 'ON_WAY' });
+
+        await expect(
+          service.assignTruck('t1', 'c1', opts, admin),
+        ).rejects.toBeInstanceOf(ConflictException);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(prisma.trip.update).not.toHaveBeenCalled();
+        expect(sessions.closeAndOpenNew).not.toHaveBeenCalled();
+      });
+
+      it('rolls back: a failed transaction leaves chats and pushes untouched', async () => {
+        setup();
+        prisma.$transaction.mockRejectedValueOnce(new Error('db down'));
+
+        await expect(
+          service.assignTruck('t1', 'c1', opts, admin),
+        ).rejects.toThrow('db down');
+        expect(sessions.closeAndOpenNew).not.toHaveBeenCalled();
+        expect(push.sendLocalizedToUsers).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  // ─── deleted trips: readable, never live ───────────────────────────────────
+  describe('deleted trips', () => {
+    const teamlead = { id: 'tl', role: 'TEAMLEAD' };
+
+    it('remove stamps deletedAt + deletedById and notifies the driver', async () => {
+      prisma.trip.findFirst.mockResolvedValue({
+        id: 't1', title: 'T', truckId: 'tr1', companyId: 'c1', driverId: 'd1',
+      });
+      await service.remove('t1', 'c1', teamlead);
+      const data = prisma.trip.update.mock.calls[0][0].data;
+      expect(data.deletedAt).toBeInstanceOf(Date);
+      expect(data.deletedById).toBe('tl');
+      expect(toRoom).toHaveBeenCalled();
+    });
+
+    it('a deleted trip cannot be deleted again or edited: findOne is strict by default', async () => {
+      prisma.trip.findFirst.mockResolvedValue(null);
+      await expect(service.findOne('t1', 'c1')).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.trip.findFirst.mock.calls[0][0].where).toEqual(
+        expect.objectContaining({ deletedAt: null }),
+      );
+    });
+
+    it('findOne with includeDeleted opens it and names who deleted it', async () => {
+      prisma.trip.findFirst.mockResolvedValue({
+        id: 't1', deletedAt: new Date(), deletedById: 'u9',
+      });
+      prisma.user.findMany.mockResolvedValue([
+        { id: 'u9', firstName: 'Ola', lastName: 'K' },
+      ]);
+      const trip = await service.findOne('t1', 'c1', undefined, { includeDeleted: true });
+      expect(prisma.trip.findFirst.mock.calls[0][0].where).not.toHaveProperty('deletedAt');
+      expect(trip.deletedBy).toEqual({ id: 'u9', firstName: 'Ola', lastName: 'K' });
+    });
+
+    it('manager list, truck list and driver list include deleted trips', async () => {
+      prisma.trip.findMany.mockResolvedValue([]);
+      await service.findAll('c1');
+      await service.findByTruck('tr1', 'c1', { id: 'm1', role: 'MANAGER' });
+      await service.findMyTrips('d1');
+      for (const call of prisma.trip.findMany.mock.calls) {
+        expect(call[0].where).not.toHaveProperty('deletedAt');
+      }
+    });
+
+    it('the current/active trip of a driver never includes a deleted one', async () => {
+      prisma.trip.findMany.mockResolvedValue([]);
+      await service.findMyActiveTrip('d1');
+      expect(prisma.trip.findMany.mock.calls[0][0].where).toEqual(
+        expect.objectContaining({ deletedAt: null }),
+      );
+    });
+
+    it('status changes by a driver are refused on a deleted trip', async () => {
+      prisma.trip.findFirst.mockResolvedValue(null);
+      await expect(
+        service.driverUpdateStatus('t1', 'd1', { status: 'ON_WAY' } as never),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.trip.findFirst.mock.calls[0][0].where).toEqual(
+        expect.objectContaining({ deletedAt: null }),
+      );
+    });
+
+    it('restore clears deletedAt and deletedById', async () => {
+      prisma.trip.findFirst.mockResolvedValue({
+        id: 't1', deletedAt: new Date(), deletedById: 'u9', truckId: 'tr1',
+        companyId: 'c1', driverId: 'd1',
+      });
+      await service.restore('t1', 'c1', teamlead);
+      expect(prisma.trip.update.mock.calls[0][0].data).toEqual({
+        deletedAt: null, deletedById: null,
+      });
+    });
+
+    it('restore: a manager of another truck is refused', async () => {
+      prisma.trip.findFirst.mockResolvedValue({
+        id: 't1', deletedAt: new Date(), truckId: 'tr1', companyId: 'c1', driverId: 'd1',
+      });
+      prisma.truck.findUnique.mockResolvedValue({ managerId: 'someoneElse' });
+      await expect(
+        service.restore('t1', 'c1', { id: 'm1', role: 'MANAGER' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
       expect(sessions.closeAndOpenNew).toHaveBeenCalledTimes(1);
     });
   });
