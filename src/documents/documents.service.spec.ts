@@ -80,7 +80,7 @@ describe('DocumentsService — driver scope', () => {
     // Voice messages are chat, not documents — left out of the list.
     expect(prisma.tripDocument.findMany.mock.calls[0][0].where).toEqual({
       fileType: { not: 'AUDIO' },
-      trip: { truckId: 'tr1', deletedAt: null, companyId: 'c1' },
+      trip: { truckId: 'tr1', companyId: 'c1' },
     });
   });
 
@@ -88,7 +88,7 @@ describe('DocumentsService — driver scope', () => {
     await service.findByCompany('c1');
     expect(prisma.tripDocument.findMany.mock.calls[0][0].where).toEqual({
       fileType: { not: 'AUDIO' },
-      trip: { companyId: 'c1', deletedAt: null },
+      trip: { companyId: 'c1' },
     });
   });
 

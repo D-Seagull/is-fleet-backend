@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 /**
@@ -38,6 +38,7 @@ export type TripAccessRow = {
   driverId: string | null;
   managerId: string | null;
   truckId: string | null;
+  deletedAt?: Date | null;
 };
 
 /**
@@ -61,6 +62,21 @@ export async function canAccessTrip(
     select: { id: true },
   });
   return !!past;
+}
+
+/**
+ * A deleted trip is read-only: refuse any change (deleting a message or a
+ * file, ...) on it, even for a user who may still read it.
+ */
+export async function assertTripNotDeleted(
+  prisma: PrismaService,
+  tripId: string,
+): Promise<void> {
+  const gone = await prisma.trip.findFirst({
+    where: { id: tripId, deletedAt: { not: null } },
+    select: { id: true },
+  });
+  if (gone) throw new ForbiddenException('errors.tripDeleted');
 }
 
 export async function assertTripAccess(
@@ -96,6 +112,7 @@ export async function assertTripAccess(
           driverId: true,
           managerId: true,
           truckId: true,
+          deletedAt: true,
         },
       })
     : null;

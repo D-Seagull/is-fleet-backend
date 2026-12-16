@@ -93,6 +93,16 @@ function hideOtherDriversPhone<
   return { ...trip, driver: { ...trip.driver, phone: null } };
 }
 
+/**
+ * A deleted trip stays readable (list, chat, files) but is no longer a live
+ * load: clients grey it out and read `deletedBy` for the "deleted by" banner.
+ */
+type DeletedByUser = {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+} | null;
+
 /** Push body: trip title + first loading address (when there is one). */
 function tripSummary(trip: {
   title: string;
@@ -249,12 +259,39 @@ export class TripsService {
     });
   }
 
+  // Deleted trips are listed too (read-only, flagged by `deletedAt`).
   async findAll(companyId: string) {
-    return this.prisma.trip.findMany({
-      where: { companyId, deletedAt: null },
+    const trips = await this.prisma.trip.findMany({
+      where: { companyId },
       include: tripInclude,
       orderBy: { createdAt: 'desc' },
     });
+    return this.withDeletedBy(trips);
+  }
+
+  /** Adds `deletedBy` (who deleted it) to the deleted trips of a payload. */
+  private async withDeletedBy<
+    T extends { deletedAt: Date | null; deletedById: string | null },
+  >(trips: T[]): Promise<(T & { deletedBy: DeletedByUser })[]> {
+    const ids = [
+      ...new Set(
+        trips
+          .filter((tr) => tr.deletedAt && tr.deletedById)
+          .map((tr) => tr.deletedById as string),
+      ),
+    ];
+    const users = ids.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, firstName: true, lastName: true },
+        })
+      : [];
+    const byId = new Map(users.map((u) => [u.id, u]));
+    return trips.map((tr) => ({
+      ...tr,
+      deletedBy:
+        tr.deletedAt && tr.deletedById ? (byId.get(tr.deletedById) ?? null) : null,
+    }));
   }
 
   // trips for a specific truck (Chat + Trips tabs)
@@ -263,33 +300,50 @@ export class TripsService {
       where: {
         truckId,
         companyId,
-        deletedAt: null,
         ...driverTripScope(viewer),
       },
       include: tripInclude,
       orderBy: { createdAt: 'desc' },
     });
-    return trips.map((t) => hideOtherDriversPhone(t, viewer));
+    const withBy = await this.withDeletedBy(trips);
+    return withBy.map((t) => hideOtherDriversPhone(t, viewer));
   }
 
   // `viewer` narrows the result for a DRIVER (own trips only, no other
   // drivers' phones); internal callers pass none and get the full row.
-  async findOne(id: string, companyId: string, viewer?: TripViewer) {
+  //
+  // Strict by default: every mutation resolves the trip through here, and a
+  // deleted trip must not be editable. Only the read endpoint passes
+  // `includeDeleted` (a deleted trip opens read-only, flagged by `deletedAt`).
+  async findOne(
+    id: string,
+    companyId: string,
+    viewer?: TripViewer,
+    opts: { includeDeleted?: boolean } = {},
+  ) {
     const trip = await this.prisma.trip.findFirst({
-      where: { id, companyId, deletedAt: null, ...driverTripScope(viewer) },
+      where: {
+        id,
+        companyId,
+        ...(opts.includeDeleted ? {} : { deletedAt: null }),
+        ...driverTripScope(viewer),
+      },
       include: tripInclude,
     });
     if (!trip) throw new NotFoundException('errors.tripNotFound');
-    return hideOtherDriversPhone(trip, viewer);
+    const [withBy] = await this.withDeletedBy([trip]);
+    return hideOtherDriversPhone(withBy, viewer);
   }
 
-  // Driver's own trips — used by the driver mobile app.
+  // Driver's own trips — used by the driver mobile app. Deleted trips stay in
+  // the list (read-only, flagged by `deletedAt`); they are never "active".
   async findMyTrips(driverId: string) {
-    return this.prisma.trip.findMany({
-      where: { driverId, deletedAt: null, ...driverStillInCompany(driverId) },
+    const trips = await this.prisma.trip.findMany({
+      where: { driverId, ...driverStillInCompany(driverId) },
       include: tripInclude,
       orderBy: { createdAt: 'desc' },
     });
+    return this.withDeletedBy(trips);
   }
 
   // Currently active trip for the driver (any non-DELIVERED status).
@@ -325,14 +379,16 @@ export class TripsService {
     requester: { id: string; role: string },
     opts: { take?: number; before?: Date } = {},
   ) {
+    // A deleted trip's chat stays readable (history only).
     const trip = await this.prisma.trip.findFirst({
-      where: { id: tripId, companyId, deletedAt: null },
+      where: { id: tripId, companyId },
     });
     if (!trip) throw new NotFoundException('errors.tripNotFound');
 
     const sessionIds = await this.sessions.getVisibleSessionIds(
       tripId,
       requester,
+      { includeDeleted: true },
     );
     if (sessionIds.length === 0) return [];
 
@@ -668,14 +724,67 @@ export class TripsService {
       throw new BadRequestException('errors.truckHasNoDriver');
     }
 
-    await this.moveTripToTruck(
-      trip.id,
-      target.id,
-      target.currentDriverId,
-      trip.driverId,
-      actor.id,
-      trip.companyId,
-    );
+    // REASSIGN: зустрічний рейс їде на третю машину. Усі перевірки — ДО будь-якої
+    // зміни, щоб відмова не лишала половину перенесень.
+    let thirdTruck: {
+      id: string;
+      plate: string;
+      currentDriverId: string;
+    } | null = null;
+    if (blocking && dto.onConflict === 'REASSIGN') {
+      thirdTruck = await this.resolveReassignTruck(
+        dto.reassignToTruckId,
+        trip.companyId,
+        [target.id, sourceTruckId],
+      );
+    }
+
+    if (blocking && thirdTruck) {
+      // Обидва рейси міняються одним атомарним записом: або обидва, або жоден.
+      const [movedTrip, movedBlocking] = await this.prisma.$transaction([
+        this.prisma.trip.update({
+          where: { id: trip.id },
+          data: {
+            truckId: target.id,
+            driverId: target.currentDriverId,
+            status: 'ASSIGNED',
+          },
+          include: tripInclude,
+        }),
+        this.prisma.trip.update({
+          where: { id: blocking.id },
+          data: {
+            truckId: thirdTruck.id,
+            driverId: thirdTruck.currentDriverId,
+            status: 'ASSIGNED',
+          },
+          include: tripInclude,
+        }),
+      ]);
+      await this.afterTripMoved(
+        movedTrip,
+        target.currentDriverId,
+        trip.driverId,
+        actor.id,
+        trip.companyId,
+      );
+      await this.afterTripMoved(
+        movedBlocking,
+        thirdTruck.currentDriverId,
+        blocking.driverId,
+        actor.id,
+        trip.companyId,
+      );
+    } else {
+      await this.moveTripToTruck(
+        trip.id,
+        target.id,
+        target.currentDriverId,
+        trip.driverId,
+        actor.id,
+        trip.companyId,
+      );
+    }
 
     if (blocking && dto.onConflict === 'SWAP') {
       await this.moveTripToTruck(
@@ -724,6 +833,22 @@ export class TripsService {
         truckId: sourceTruckId,
         plate: trip.truck.plate,
         title: blocking.title,
+      });
+    }
+    if (blocking && thirdTruck) {
+      notifyTruckSwapped(blocking.managerId, {
+        tripId: blocking.id,
+        truckId: thirdTruck.id,
+        plate: thirdTruck.plate,
+        title: blocking.title,
+      });
+      // Власність третьої машини не чіпаємо, але її список у менеджерів
+      // компанії змінився (на ній зʼявився рейс).
+      this.gateway.server.to(`company-${trip.companyId}`).emit('truckChanged', {
+        truckId: thirdTruck.id,
+        previousTruckId: target.id,
+        newDriverId: null,
+        previousDriverId: null,
       });
     }
 
@@ -927,7 +1052,70 @@ export class TripsService {
       data: { truckId, driverId: newDriverId, status: 'ASSIGNED' },
       include: tripInclude,
     });
+    return this.afterTripMoved(
+      updated,
+      newDriverId,
+      previousDriverId,
+      triggeredById,
+      companyId,
+    );
+  }
 
+  /**
+   * Третя машина для REASSIGN: з тієї ж компанії, активна, з водієм, не
+   * цільова й не вихідна, і без власного активного рейсу. Ланцюжок
+   * перенесень не будуємо — зайняту машину відхиляємо.
+   */
+  private async resolveReassignTruck(
+    truckId: string | undefined,
+    companyId: string,
+    forbiddenIds: string[],
+  ) {
+    if (!truckId || forbiddenIds.includes(truckId)) {
+      throw new BadRequestException('errors.reassignTruckInvalid');
+    }
+    const truck = await this.prisma.truck.findFirst({
+      where: { id: truckId, companyId, isActive: true },
+      select: { id: true, plate: true, currentDriverId: true },
+    });
+    if (!truck) throw new NotFoundException('errors.truckNotFound');
+    if (!truck.currentDriverId) {
+      throw new BadRequestException('errors.truckHasNoDriver');
+    }
+    const busy = await this.prisma.trip.findFirst({
+      where: {
+        truckId: truck.id,
+        companyId,
+        deletedAt: null,
+        status: { in: [...ACTIVE_STATUSES] },
+      },
+      select: { id: true, title: true, orderNumber: true, status: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (busy) {
+      throw new ConflictException({
+        code: 'REASSIGN_TRUCK_BUSY',
+        message: 'errors.reassignTruckBusy',
+        trip: busy,
+      });
+    }
+    return {
+      id: truck.id,
+      plate: truck.plate,
+      currentDriverId: truck.currentDriverId,
+    };
+  }
+
+  /** Побічні ефекти вже записаного перенесення: чат, пуші, сокети. */
+  private async afterTripMoved(
+    updated: Prisma.TripGetPayload<{ include: typeof tripInclude }>,
+    newDriverId: string,
+    previousDriverId: string,
+    triggeredById: string,
+    companyId: string,
+  ) {
+    const tripId = updated.id;
+    const truckId = updated.truckId;
     // Сесію чіпаємо ПІСЛЯ оновлення рейсу: системний рядок бере номер машини
     // з бази, і він має бути вже новий.
     const { systemMessage } = await this.sessions.closeAndOpenNew(
@@ -1132,7 +1320,7 @@ export class TripsService {
     companyId: string,
     requester: { id: string; role: string },
   ) {
-    await this.findOne(tripId, companyId);
+    await this.findOne(tripId, companyId, undefined, { includeDeleted: true });
     return this.sessions.findArchived(tripId, requester);
   }
 
@@ -1414,22 +1602,20 @@ export class TripsService {
   }
 
   /**
-   * Hides a trip from everyone. The row stays: a trip carries the transport
-   * record — its messages, documents and chat history — which the privacy
-   * policy promises to keep for the employing company, and which account
-   * deletion deliberately anonymises rather than destroys.
+   * Marks a trip "Deleted". The row, its chat and its files stay: a trip
+   * carries the transport record — messages, documents, chat history — which
+   * the privacy policy promises to keep for the employing company, and which
+   * account deletion deliberately anonymises rather than destroys.
    *
-   * Every read filters on `deletedAt: null`, so hidden trips vanish from
-   * lists, chat, alarms and admin counts alike. The UI still says "delete":
-   * that is what the user means, and keeping the row is our business.
+   * A deleted trip stays in the trip lists and its chat stays readable for
+   * the managers and the driver, but it is read-only and not a live load:
+   * every *active / current / queue / unread / stats / write* path still
+   * filters `deletedAt: null`. The UI says "deleted" (greyed, badge) and the
+   * manager can restore it (`restore`).
    *
-   * Reversible by clearing the column — which matters, because this is now
-   * reachable from a long-press on a phone.
-   *
-   * Only the manager currently assigned to the *truck* may delete its trips;
-   * teamleads and admins may delete any. Enforced here rather than in the
-   * controller because the UI is not the only caller — a plain DELETE would
-   * otherwise walk straight past the rule the buttons imply.
+   * Only the manager currently assigned to the *truck* may delete (or restore)
+   * its trips; teamleads and admins may do any. Enforced here rather than in
+   * the controller because the UI is not the only caller.
    *
    * Note the check is on the truck's manager, not the trip's: a trip keeps
    * the manager who created it, while responsibility follows whoever holds
@@ -1441,22 +1627,48 @@ export class TripsService {
     actor: { id: string; role: string },
   ) {
     const trip = await this.findOne(id, companyId);
-
-    if (actor.role === 'MANAGER') {
-      const truck = await this.prisma.truck.findUnique({
-        where: { id: trip.truckId },
-        select: { managerId: true },
-      });
-      if (truck?.managerId !== actor.id) {
-        throw new ForbiddenException('errors.cannotDeleteTrip');
-      }
-    }
+    await this.assertMayDelete(trip.truckId, actor);
 
     await this.prisma.trip.update({
       where: { id },
-      data: { deletedAt: new Date() },
+      data: { deletedAt: new Date(), deletedById: actor.id },
     });
+    this.emitTripUpdated(id, trip.companyId, trip.driverId);
     return { message: `Trip ${trip.title} deleted!` };
+  }
+
+  /** "Restore trip": clears the deleted flag, same rights as deleting. */
+  async restore(
+    id: string,
+    companyId: string,
+    actor: { id: string; role: string },
+  ) {
+    const trip = await this.findOne(id, companyId, undefined, {
+      includeDeleted: true,
+    });
+    if (!trip.deletedAt) return trip;
+    await this.assertMayDelete(trip.truckId, actor);
+
+    await this.prisma.trip.update({
+      where: { id },
+      data: { deletedAt: null, deletedById: null },
+    });
+    this.emitTripUpdated(id, trip.companyId, trip.driverId);
+    return this.findOne(id, companyId);
+  }
+
+  private async assertMayDelete(
+    truckId: string,
+    actor: { id: string; role: string },
+  ) {
+    if (actor.role !== 'MANAGER') return;
+    const truck = await this.prisma.truck.findUnique({
+      where: { id: truckId },
+      select: { managerId: true },
+    });
+    if (truck?.managerId !== actor.id) {
+      throw new ForbiddenException('errors.cannotDeleteTrip');
+    }
   }
 
   async broadcastToMyTrucks(

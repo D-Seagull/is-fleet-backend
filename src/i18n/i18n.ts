@@ -157,8 +157,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.recordNotFound': 'Запис не знайдений',
     'errors.cannotDeleteTrip':
       'Видалити рейс може лише менеджер цієї вантажівки або тімлід',
+    'errors.tripDeleted': 'Рейс видалено — він доступний лише для читання',
     'errors.truckHasNoDriver': 'На цій вантажівці немає водія',
     'errors.targetTruckBusy': 'На цій вантажівці вже є активний рейс',
+    'errors.reassignTruckInvalid': 'Некоректна третя вантажівка для переназначення',
+    'errors.reassignTruckBusy': 'На третій вантажівці вже є активний рейс',
     'errors.truckPlateExists': 'Вантажівка з таким номером уже існує',
     'errors.userNameExists':
       'Користувач з таким імʼям і прізвищем уже є в компанії',
@@ -314,8 +317,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.recordNotFound': 'Record not found',
     'errors.cannotDeleteTrip':
       'Only the assigned manager of this truck or a teamlead can delete this trip',
+    'errors.tripDeleted': 'This trip is deleted — it is read-only',
     'errors.truckHasNoDriver': 'This truck has no driver',
     'errors.targetTruckBusy': 'This truck already has an active trip',
+    'errors.reassignTruckInvalid': 'Invalid third truck for reassignment',
+    'errors.reassignTruckBusy': 'The third truck already has an active trip',
     'errors.truckPlateExists': 'A truck with this plate already exists',
     'errors.userNameExists':
       'A user with this first and last name already exists in the company',
@@ -480,8 +486,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.recordNotFound': 'Nie znaleziono rekordu',
     'errors.cannotDeleteTrip':
       'Trasę może usunąć tylko obecny menedżer tego pojazdu lub teamlead',
+    'errors.tripDeleted': 'Trasa została usunięta — dostępna tylko do odczytu',
     'errors.truckHasNoDriver': 'Ten pojazd nie ma kierowcy',
     'errors.targetTruckBusy': 'Ten pojazd ma już aktywną trasę',
+    'errors.reassignTruckInvalid': 'Nieprawidłowy trzeci pojazd do przeniesienia',
+    'errors.reassignTruckBusy': 'Trzeci pojazd ma już aktywną trasę',
     'errors.truckPlateExists':
       'Pojazd o tym numerze rejestracyjnym już istnieje',
     'errors.userNameExists':
@@ -642,8 +651,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.recordNotFound': 'Įrašas nerastas',
     'errors.cannotDeleteTrip':
       'Reisą gali ištrinti tik dabartinis šios transporto priemonės vadybininkas arba komandos vadovas',
+    'errors.tripDeleted': 'Reisas ištrintas — galima tik skaityti',
     'errors.truckHasNoDriver': 'Ši transporto priemonė neturi vairuotojo',
     'errors.targetTruckBusy': 'Ši transporto priemonė jau turi aktyvų reisą',
+    'errors.reassignTruckInvalid': 'Netinkama trečia transporto priemonė perskyrimui',
+    'errors.reassignTruckBusy': 'Trečia transporto priemonė jau turi aktyvų reisą',
     'errors.truckPlateExists': 'Transporto priemonė su šiuo numeriu jau yra',
     'errors.userNameExists':
       'Naudotojas su tokiu vardu ir pavarde įmonėje jau yra',
@@ -807,8 +819,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.recordNotFound': 'Запись не найдена',
     'errors.cannotDeleteTrip':
       'Удалить рейс может только менеджер этой машины или тимлид',
+    'errors.tripDeleted': 'Рейс удалён — доступен только для чтения',
     'errors.truckHasNoDriver': 'На этой машине нет водителя',
     'errors.targetTruckBusy': 'На этой машине уже есть активный рейс',
+    'errors.reassignTruckInvalid': 'Некорректная третья машина для переназначения',
+    'errors.reassignTruckBusy': 'На третьей машине уже есть активный рейс',
     'errors.truckPlateExists': 'Машина с таким номером уже существует',
     'errors.userNameExists':
       'Пользователь с таким именем и фамилией уже есть в компании',

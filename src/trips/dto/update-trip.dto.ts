@@ -2,6 +2,8 @@ import {
   IsBoolean,
   IsEnum,
   IsOptional,
+  IsNotEmpty,
+  ValidateIf,
   IsArray,
   ValidateNested,
   IsString,
@@ -29,17 +31,24 @@ export class AssignManagerDto {
 }
 
 /** Що робити, якщо на цільовій машині вже є активний рейс. */
-export type TruckConflictStrategy = 'SWAP' | 'COMPLETE_OTHER';
+export type TruckConflictStrategy = 'SWAP' | 'COMPLETE_OTHER' | 'REASSIGN';
 
 export class AssignTruckDto {
   @IsString()
   truckId: string;
 
   // Без стратегії сервер відмовляє з 409 і описом конфлікту — клієнт показує
-  // вибір: помінятись рейсами чи завершити зустрічний.
+  // вибір: помінятись рейсами, завершити зустрічний чи переназначити його на
+  // третю машину.
   @IsOptional()
-  @IsEnum(['SWAP', 'COMPLETE_OTHER'])
+  @IsEnum(['SWAP', 'COMPLETE_OTHER', 'REASSIGN'])
   onConflict?: TruckConflictStrategy;
+
+  // Третя машина для зустрічного рейсу — лише для onConflict = REASSIGN.
+  @ValidateIf((o: AssignTruckDto) => o.onConflict === 'REASSIGN')
+  @IsString()
+  @IsNotEmpty()
+  reassignToTruckId?: string;
 }
 
 export class UpdateStopDto {

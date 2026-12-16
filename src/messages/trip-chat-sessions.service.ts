@@ -42,6 +42,7 @@ export class TripChatSessionsService {
   async getVisibleSessionIds(
     tripId: string,
     requester: { id: string; role: string },
+    opts: { includeDeleted?: boolean } = {},
   ): Promise<string[]> {
     if (requester.role === 'ADMIN') {
       const sessions = await this.prisma.tripChatSession.findMany({
@@ -52,7 +53,10 @@ export class TripChatSessionsService {
     }
 
     const trip = await this.prisma.trip.findFirst({
-      where: { id: tripId, deletedAt: null },
+      where: {
+        id: tripId,
+        ...(opts.includeDeleted ? {} : { deletedAt: null }),
+      },
       select: { driverId: true, managerId: true },
     });
     if (!trip) return [];
