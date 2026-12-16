@@ -239,11 +239,13 @@ export class MessagesService {
     const msg = await this.prisma.message.findUnique({ where: { id } });
     if (!msg) throw new NotFoundException('errors.messageNotFound');
     // "Managers can delete any" — any in their own company.
-    await assertTripAccess(this.prisma, msg.tripId, requester, {
+    const msgTrip = await assertTripAccess(this.prisma, msg.tripId, requester, {
       includeDeleted: true,
     }).catch(() => {
       throw new NotFoundException('errors.messageNotFound');
     });
+    // A deleted trip's chat is read-only.
+    if (msgTrip.deletedAt) throw new ForbiddenException('errors.tripDeleted');
 
     const isManager = ['ADMIN', 'TEAMLEAD', 'MANAGER'].includes(requester.role);
     if (!isManager && msg.senderId !== requester.id) {

@@ -94,7 +94,12 @@ export class TripsController {
     @GetUser('id') userId: string,
     @GetUser('role') role: string,
   ) {
-    return this.tripsService.findOne(id, companyId, { id: userId, role });
+    return this.tripsService.findOne(
+      id,
+      companyId,
+      { id: userId, role },
+      { includeDeleted: true },
+    );
   }
 
   // load message history for a trip.
@@ -239,6 +244,17 @@ export class TripsController {
     @Body() dto: DepartAnswerDto,
   ) {
     return this.tripsService.answerDepart(id, driverId, dto.depart);
+  }
+
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Post(':id/restore')
+  restore(
+    @Param('id') id: string,
+    @GetUser('companyId') companyId: string,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: string,
+  ) {
+    return this.tripsService.restore(id, companyId, { id: userId, role });
   }
 
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')

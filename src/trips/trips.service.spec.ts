@@ -119,7 +119,7 @@ describe('TripsService', () => {
 
     it('returns the trip when found in the company', async () => {
       prisma.trip.findFirst.mockResolvedValue({ id: 't1', companyId: 'c1' });
-      await expect(service.findOne('t1', 'c1')).resolves.toEqual({
+      await expect(service.findOne('t1', 'c1')).resolves.toMatchObject({
         id: 't1',
         companyId: 'c1',
       });
@@ -174,7 +174,6 @@ describe('TripsService', () => {
       expect(prisma.trip.findMany.mock.calls[0][0].where).toEqual({
         truckId: 'tr1',
         companyId: 'c1',
-        deletedAt: null,
         ...ownTripScope,
       });
     });
@@ -190,7 +189,6 @@ describe('TripsService', () => {
       expect(prisma.trip.findMany.mock.calls[0][0].where).toEqual({
         truckId: 'tr1',
         companyId: 'c1',
-        deletedAt: null,
       });
       expect(trips[0].driver?.phone).toBe('+48500111222');
     });
@@ -554,7 +552,7 @@ describe('TripsService', () => {
       const res = await service.remove('t1', 'c1', teamlead);
       expect(prisma.trip.update).toHaveBeenCalledWith({
         where: { id: 't1' },
-        data: { deletedAt: expect.any(Date) },
+        data: { deletedAt: expect.any(Date), deletedById: expect.any(String) },
       });
       expect(res.message).toContain('Load A');
       // A teamlead is trusted outright, so the truck is never looked up.
@@ -567,7 +565,7 @@ describe('TripsService', () => {
       await service.remove('t1', 'c1', { id: 'm1', role: 'MANAGER' });
       expect(prisma.trip.update).toHaveBeenCalledWith({
         where: { id: 't1' },
-        data: { deletedAt: expect.any(Date) },
+        data: { deletedAt: expect.any(Date), deletedById: expect.any(String) },
       });
     });
 
@@ -900,6 +898,8 @@ describe('TripsService', () => {
       });
       expect(sessions.closeActive).toHaveBeenCalledWith('t2', 'TRIP_COMPLETED');
       // Only the moved trip gets a new session; the completed one just ends.
+      expect(sessions.closeAndOpenNew).toHaveBeenCalledTimes(1);
+    });
 
     describe('REASSIGN (blocking trip goes to a third truck)', () => {
       const thirdTruck = {
@@ -1122,8 +1122,6 @@ describe('TripsService', () => {
         service.restore('t1', 'c1', { id: 'm1', role: 'MANAGER' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(prisma.trip.update).not.toHaveBeenCalled();
-    });
-      expect(sessions.closeAndOpenNew).toHaveBeenCalledTimes(1);
     });
   });
 });

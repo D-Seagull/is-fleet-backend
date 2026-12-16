@@ -14,6 +14,7 @@ import {
   assertCompanyTruck,
   isDriversCurrentTruck,
   assertTripAccess,
+  assertTripNotDeleted,
   type Requester,
 } from '../common/utils/access';
 import { assertReplyTargets } from '../common/utils/reply-targets';
@@ -267,6 +268,7 @@ export class DocumentsService {
     });
     if (!doc) throw new NotFoundException('errors.documentNotFound');
     await this.assertDocTrip(doc.tripId, requester);
+    await assertTripNotDeleted(this.prisma, doc.tripId);
     if (!doc.batchId) return [await this.remove(id, requester)];
 
     const album = await this.prisma.tripDocument.findMany({
@@ -287,6 +289,7 @@ export class DocumentsService {
     if (!document) throw new NotFoundException('errors.documentNotFound');
     // Company first — "managers can delete anything" means in their company.
     await this.assertDocTrip(document.tripId, requester);
+    await assertTripNotDeleted(this.prisma, document.tripId);
 
     // Drivers can only delete their own uploads; managers can delete anything.
     const isManager = ['ADMIN', 'TEAMLEAD', 'MANAGER'].includes(requester.role);
@@ -496,8 +499,8 @@ export class DocumentsService {
         // Voice messages belong to the chat, not to the Documents list.
         fileType: { not: 'AUDIO' },
         trip: {
+          // Deleted trips' files stay listed (read-only).
           truckId,
-          deletedAt: null,
           ...(requester.role === 'ADMIN'
             ? {}
             : { companyId: requester.companyId ?? undefined }),
@@ -527,7 +530,7 @@ export class DocumentsService {
   async findByCompany(companyId: string) {
     const docs = await this.prisma.tripDocument.findMany({
       // Voice messages belong to the chat, not to the Documents list.
-      where: { fileType: { not: 'AUDIO' }, trip: { companyId, deletedAt: null } },
+      where: { fileType: { not: 'AUDIO' }, trip: { companyId } },
       include: {
         uploader: { select: { id: true, firstName: true, lastName: true, avatar: true, status: true, statusUntil: true, lastSeenAt: true, role: true } },
         trip: {
