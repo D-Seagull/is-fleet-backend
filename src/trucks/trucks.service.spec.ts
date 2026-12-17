@@ -22,12 +22,14 @@ describe('TrucksService', () => {
   let prisma: {
     truck: Record<string, jest.Mock>;
     truckNote: Record<string, jest.Mock>;
+    $queryRaw: jest.Mock;
   };
 
   beforeEach(async () => {
     jest.clearAllMocks();
 
     prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       truck: {
         findFirst: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
@@ -53,6 +55,43 @@ describe('TrucksService', () => {
     }).compile();
 
     service = moduleRef.get(TrucksService);
+  });
+
+  // ─── findMyTrucks (lastMessageAt) ───────────────────────────────────────────
+  describe('findMyTrucks lastMessageAt', () => {
+    const truck = (id: string) => ({ id, trips: [] });
+
+    it('maps the newest message time per truck and null when none', async () => {
+      prisma.truck.findMany.mockResolvedValue([truck('a'), truck('b')]);
+      prisma.$queryRaw.mockResolvedValue([
+        { truckId: 'a', lastMessageAt: new Date('2026-12-01T10:00:00Z') },
+      ]);
+      const res = await service.findMyTrucks('me', 'co');
+      expect(res.find((t: any) => t.id === 'a')!.lastMessageAt).toBe(
+        '2026-12-01T10:00:00.000Z',
+      );
+      expect(res.find((t: any) => t.id === 'b')!.lastMessageAt).toBeNull();
+    });
+
+    it('scopes to the caller and skips system/deleted items in one query', async () => {
+      prisma.truck.findMany.mockResolvedValue([truck('a')]);
+      await service.findMyTrucks('me', 'co');
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      const sql = prisma.$queryRaw.mock.calls[0][0];
+      const text = sql.sql ?? sql.strings.join('?');
+      expect(sql.values).toContain('me');
+      expect(sql.values).toContain('a');
+      expect(text).toContain('"isSystem" = false');
+      expect(text).toContain('s."managerId"');
+      expect(text).toContain('tm."managerId"');
+      expect(text).toContain('"deletedAt" IS NULL');
+    });
+
+    it('does not query when the manager has no trucks', async () => {
+      prisma.truck.findMany.mockResolvedValue([]);
+      expect(await service.findMyTrucks('me', 'co')).toEqual([]);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
   });
 
   // ─── findOne (company scoping) ──────────────────────────────────────────────

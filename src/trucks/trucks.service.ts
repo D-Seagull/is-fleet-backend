@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateTruckDto } from './dto/create-truck.dto';
 import { UpdateTruckDto } from './dto/update-truck.dto';
@@ -461,11 +462,65 @@ export class TrucksService {
             },
           },
           // All open trips; withCurrentTripOnly keeps the one in progress.
-          select: { id: true, status: true, createdAt: true },
+          select: {
+            id: true,
+            status: true,
+            createdAt: true,
+            orderNumber: true,
+          },
         },
       },
     });
-    return trucks.map(withCurrentTripOnly);
+    const lastAt = await this.lastMessageAtByTruck(
+      userId,
+      trucks.map((t) => t.id),
+    );
+    return trucks.map((t) => ({
+      ...withCurrentTripOnly(t),
+      lastMessageAt: lastAt.get(t.id) ?? null,
+    }));
+  }
+
+  /**
+   * Latest chat activity per truck for the "My trucks" ordering, in ONE query.
+   * Privacy: only what this user may read — messages of chat sessions where they
+   * are the manager (live + archived), and files on trips they manage now.
+   * System messages and deleted items are ignored; deleted trips still count
+   * (the conversation stays). Other managers' chats never leak a timestamp.
+   */
+  private async lastMessageAtByTruck(
+    userId: string,
+    truckIds: string[],
+  ): Promise<Map<string, string>> {
+    if (truckIds.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<
+      { truckId: string; lastMessageAt: Date | null }[]
+    >(Prisma.sql`
+      SELECT t."truckId", MAX(x."createdAt") AS "lastMessageAt"
+      FROM (
+        SELECT m."tripId", m."createdAt"
+        FROM "Message" m
+        JOIN "TripChatSession" s ON s.id = m."sessionId"
+        WHERE s."managerId" = ${userId}
+          AND m."isSystem" = false
+          AND m."deletedAt" IS NULL
+        UNION ALL
+        SELECT td."tripId", td."createdAt"
+        FROM "TripDocument" td
+        JOIN "Trip" tm ON tm.id = td."tripId"
+        WHERE tm."managerId" = ${userId}
+          AND td."deletedAt" IS NULL
+      ) x
+      JOIN "Trip" t ON t.id = x."tripId"
+      WHERE t."truckId" IN (${Prisma.join(truckIds)})
+      GROUP BY t."truckId"
+    `);
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (r.lastMessageAt)
+        map.set(r.truckId, new Date(r.lastMessageAt).toISOString());
+    }
+    return map;
   }
 
   async findDeactivated(companyId: string) {
