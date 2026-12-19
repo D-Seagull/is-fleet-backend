@@ -6,6 +6,7 @@ import {
   ConnectedSocket,
   OnGatewayInit,
 } from '@nestjs/websockets';
+import { isoOrUndefined } from '../common/utils/iso-time';
 import { Server, Socket } from 'socket.io';
 import { HttpException, Inject, Logger, forwardRef } from '@nestjs/common';
 import { MessagesService } from './messages.service';
@@ -329,6 +330,9 @@ export class MessagesGateway implements OnGatewayInit {
         const signal = {
           tripId: dto.tripId,
           truckId: truckId ?? null,
+          // Server time of the message: clients order My Trucks by it (the
+          // device clock can be off).
+          createdAt: isoOrUndefined(message.createdAt),
           senderId,
           senderName,
           content: message.content ?? '',
@@ -443,6 +447,8 @@ export class MessagesGateway implements OnGatewayInit {
       senderId: string;
       senderName: string;
       content: string;
+      /** Server time of the message / file (ISO). */
+      createdAt?: string;
     },
     opts: {
       companyId?: string | null;
