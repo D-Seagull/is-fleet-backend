@@ -115,6 +115,17 @@ describe('planner board', () => {
       expect(isLate(dayOnly, 'LOADED', '2026-12-21 00:00')).toBe(true);
     });
 
+    it('lets an overnight window end on its end date', () => {
+      const unloadNight = stop('n', 'UNLOADING', 0, {
+        windowDate: '2026-12-20',
+        windowStart: '22:00',
+        windowEnd: '06:00',
+        windowEndDate: '2026-12-21',
+      });
+      expect(isLate(unloadNight, 'LOADED', '2026-12-20 23:00')).toBe(false);
+      expect(isLate(unloadNight, 'LOADED', '2026-12-21 06:01')).toBe(true);
+    });
+
     it('is never late without a date', () => {
       expect(
         isLate(stop('x', 'LOADING', 0), 'ON_WAY', '2030-01-01 00:00'),

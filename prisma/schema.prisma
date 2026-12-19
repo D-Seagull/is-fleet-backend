@@ -327,6 +327,9 @@ model Trip {
   truckId           String
   companyId         String
   notes             String?
+  // Умови рейсу — ключі з фіксованого списку (TRIP_CONDITIONS у trips/trip-conditions.ts):
+  // ADR, TEMPERATURE, PALLET_EXCHANGE, STRAPS … Водій бачить їх позначками; деталі — у notes.
+  conditions        String[]   @default([])
   orderNumber       String?
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
@@ -405,6 +408,9 @@ model TripStop {
   windowDate  String? // "YYYY-MM-DD"
   windowStart String? // "HH:mm"
   windowEnd   String? // "HH:mm"
+  // Кінцева дата вікна, коли воно йде через ніч (паркінг 18:00 → 06:00 наступного дня).
+  // null = той самий день, що windowDate.
+  windowEndDate String? // "YYYY-MM-DD"
 
   trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
 }
@@ -413,6 +419,8 @@ enum StopType {
   LOADING
   UNLOADING
   WAYPOINT
+  PARKING // ночівля / пауза водія: назва + координати, вікно може йти через ніч
+  CROSSING // пором / потяг / тунель: name = вид, address = оператор і маршрут, ref = бронювання
 }
 
 enum TripStatus {

@@ -25,6 +25,7 @@ const STOP_SELECT = {
   windowDate: true,
   windowStart: true,
   windowEnd: true,
+  windowEndDate: true,
 } as const;
 
 export interface BoardMessage {

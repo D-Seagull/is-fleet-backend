@@ -19,6 +19,7 @@ import { ReactionsService } from '../reactions/reactions.service';
 import { fullName } from '../common/utils/full-name';
 import { t } from '../i18n/i18n';
 import { OPEN_TRIP_STATUSES, sortByProgress } from './trip-order';
+import { normaliseConditions } from './trip-conditions';
 import { pushTitle } from '../push/push-titles';
 import {
   assertTruckInCompany,
@@ -191,6 +192,7 @@ export class TripsService {
           truckId: dto.truckId,
           companyId,
           notes: dto.notes,
+          conditions: normaliseConditions(dto.conditions),
           orderNumber: dto.orderNumber,
           stops: dto.stops?.length
             ? {
@@ -204,6 +206,7 @@ export class TripsService {
                   windowDate: s.windowDate,
                   windowStart: s.windowStart,
                   windowEnd: s.windowEnd,
+                  windowEndDate: s.windowEndDate,
                 })),
               }
             : undefined,
@@ -290,7 +293,9 @@ export class TripsService {
     return trips.map((tr) => ({
       ...tr,
       deletedBy:
-        tr.deletedAt && tr.deletedById ? (byId.get(tr.deletedById) ?? null) : null,
+        tr.deletedAt && tr.deletedById
+          ? (byId.get(tr.deletedById) ?? null)
+          : null,
     }));
   }
 
@@ -560,6 +565,7 @@ export class TripsService {
             windowDate: s.windowDate,
             windowStart: s.windowStart,
             windowEnd: s.windowEnd,
+            windowEndDate: s.windowEndDate,
           })),
         });
       }
@@ -569,6 +575,9 @@ export class TripsService {
       where: { id },
       data: {
         notes: dto.notes,
+        ...(dto.conditions !== undefined
+          ? { conditions: normaliseConditions(dto.conditions) }
+          : {}),
         orderNumber: dto.orderNumber,
         // назва рейсу перераховується клієнтом з адрес; оновлюємо лише коли передана
         ...(dto.title !== undefined ? { title: dto.title } : {}),

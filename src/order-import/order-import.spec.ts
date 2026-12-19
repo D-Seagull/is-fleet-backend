@@ -29,6 +29,7 @@ const stop = (over: Partial<OrderDraft['stops'][number]> = {}) => ({
 const draft = (over: Partial<OrderDraft> = {}): OrderDraft => ({
   orderNumber: null,
   notes: null,
+  conditions: [],
   stops: [stop()],
   finance: {
     freightRate: null,
@@ -83,6 +84,11 @@ describe('order draft normalisation', () => {
         stops: [
           stop({ name: 'should go', ref: ' ' }),
           stop({ type: 'WAYPOINT', name: ' Customs ' }),
+          stop({
+            type: 'CROSSING',
+            name: ' Ferry ',
+            address: 'DFDS Dover → Dunkirk',
+          }),
         ],
         warnings: [' ', 'two order numbers'],
       }),
@@ -91,7 +97,17 @@ describe('order draft normalisation', () => {
     expect(out.stops[0].name).toBeNull();
     expect(out.stops[0].ref).toBeNull();
     expect(out.stops[1].name).toBe('Customs');
+    expect(out.stops[2].name).toBe('Ferry');
     expect(out.warnings).toEqual(['two order numbers']);
+  });
+
+  it('keeps known conditions once, in order, and drops the rest', () => {
+    const out = normaliseDraft(
+      draft({
+        conditions: ['STRAPS', 'ADR', 'STRAPS', 'NOPE'] as never,
+      }),
+    );
+    expect(out.conditions).toEqual(['ADR', 'STRAPS']);
   });
 
   it('drops nonsense page numbers', () => {

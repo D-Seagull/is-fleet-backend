@@ -45,6 +45,7 @@ export interface BoardStop {
   windowDate: string | null;
   windowStart: string | null;
   windowEnd: string | null;
+  windowEndDate?: string | null;
 }
 
 /**
@@ -110,5 +111,8 @@ export function isLate(
       : false;
   if (reached) return false;
   const until = stop.windowEnd ?? stop.windowStart ?? '23:59';
-  return nowWallClock > `${stop.windowDate} ${until}`;
+  // An overnight window (parking 18:00 → 06:00) ends on its own date.
+  const endDate =
+    stop.windowEnd && stop.windowEndDate ? stop.windowEndDate : stop.windowDate;
+  return nowWallClock > `${endDate} ${until}`;
 }
