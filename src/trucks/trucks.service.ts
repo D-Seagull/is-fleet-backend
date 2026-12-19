@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { isoOrUndefined } from '../common/utils/iso-time';
 import { CreateTruckDto } from './dto/create-truck.dto';
 import { UpdateTruckDto } from './dto/update-truck.dto';
 import { CreateTruckNoteDto } from './dto/create-truck-note.dto';
@@ -471,14 +472,72 @@ export class TrucksService {
         },
       },
     });
-    const lastAt = await this.lastMessageAtByTruck(
-      userId,
-      trucks.map((t) => t.id),
-    );
-    return trucks.map((t) => ({
-      ...withCurrentTripOnly(t),
+    const withTrip = trucks.map(withCurrentTripOnly);
+    // No trip → the manager talks to the driver in direct messages (the
+    // truck's chat shows that DM), so those count for the order too.
+    const idleDriverToTruck = new Map<string, string>();
+    for (const t of withTrip) {
+      if (!t.trips?.length && t.currentDriver?.id) {
+        idleDriverToTruck.set(t.currentDriver.id, t.id);
+      }
+    }
+    const [lastAt, dmAt] = await Promise.all([
+      this.lastMessageAtByTruck(
+        userId,
+        trucks.map((t) => t.id),
+      ),
+      this.lastDmAtByPeer(userId, [...idleDriverToTruck.keys()]),
+    ]);
+    for (const [driverId, at] of dmAt) {
+      const truckId = idleDriverToTruck.get(driverId)!;
+      const prev = lastAt.get(truckId);
+      if (!prev || at > prev) lastAt.set(truckId, at);
+    }
+    return withTrip.map((t) => ({
+      ...t,
       lastMessageAt: lastAt.get(t.id) ?? null,
     }));
+  }
+
+  /**
+   * Newest direct message / DM file between me and each peer, in one query.
+   * Only my own conversations — nobody else's DMs are read.
+   */
+  private async lastDmAtByPeer(
+    userId: string,
+    peerIds: string[],
+  ): Promise<Map<string, string>> {
+    if (peerIds.length === 0) return new Map();
+    const ids = Prisma.join(peerIds);
+    const rows = await this.prisma.$queryRaw<
+      { peerId: string; lastAt: Date | null }[]
+    >(Prisma.sql`
+      SELECT x."peerId", MAX(x."createdAt") AS "lastAt"
+      FROM (
+        SELECT CASE WHEN dm."senderId" = ${userId} THEN dm."receiverId"
+                    ELSE dm."senderId" END AS "peerId",
+               dm."createdAt"
+        FROM "DirectMessage" dm
+        WHERE dm."deletedAt" IS NULL
+          AND ((dm."senderId" = ${userId} AND dm."receiverId" IN (${ids}))
+            OR (dm."receiverId" = ${userId} AND dm."senderId" IN (${ids})))
+        UNION ALL
+        SELECT CASE WHEN dd."uploadedBy" = ${userId} THEN dd."otherUserId"
+                    ELSE dd."uploadedBy" END AS "peerId",
+               dd."createdAt"
+        FROM "DirectMessageDocument" dd
+        WHERE dd."deletedAt" IS NULL
+          AND ((dd."uploadedBy" = ${userId} AND dd."otherUserId" IN (${ids}))
+            OR (dd."otherUserId" = ${userId} AND dd."uploadedBy" IN (${ids})))
+      ) x
+      GROUP BY x."peerId"
+    `);
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      const iso = isoOrUndefined(r.lastAt);
+      if (iso) map.set(r.peerId, iso);
+    }
+    return map;
   }
 
   /**
