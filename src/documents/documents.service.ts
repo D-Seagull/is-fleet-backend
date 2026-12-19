@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { isoOrUndefined } from '../common/utils/iso-time';
 import {
   ForbiddenException,
   Injectable,
@@ -174,6 +175,8 @@ export class DocumentsService {
         {
           tripId,
           truckId: trip?.truck?.id ?? null,
+          // Newest file of the batch, server time (My Trucks ordering).
+          createdAt: isoOrUndefined(created[created.length - 1]?.createdAt),
           senderId: uploadedBy,
           senderName,
           content:

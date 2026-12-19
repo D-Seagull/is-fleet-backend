@@ -87,6 +87,44 @@ describe('TrucksService', () => {
       expect(text).toContain('"deletedAt" IS NULL');
     });
 
+    it('counts DMs with the driver only for a truck without a trip', async () => {
+      prisma.truck.findMany.mockResolvedValue([
+        { id: 'idle', trips: [], currentDriver: { id: 'd1' } },
+        {
+          id: 'busy',
+          trips: [{ status: 'ON_WAY', createdAt: new Date() }],
+          currentDriver: { id: 'd2' },
+        },
+      ]);
+      prisma.$queryRaw.mockImplementation((q: { values: unknown[] }) =>
+        Promise.resolve(
+          q.values.includes('d1')
+            ? [{ peerId: 'd1', lastAt: new Date('2026-12-19T17:05:00Z') }]
+            : [
+                {
+                  truckId: 'idle',
+                  lastMessageAt: new Date('2026-12-01T00:00:00Z'),
+                },
+                {
+                  truckId: 'busy',
+                  lastMessageAt: new Date('2026-12-18T00:00:00Z'),
+                },
+              ],
+        ),
+      );
+      const res = await service.findMyTrucks('me', 'co');
+      const by = (id: string) =>
+        res.find((t: any) => t.id === id)!.lastMessageAt;
+      expect(by('idle')).toBe('2026-12-19T17:05:00.000Z');
+      expect(by('busy')).toBe('2026-12-18T00:00:00.000Z');
+      // The DM query asks only about the idle truck's driver, in my chats.
+      const dmCall = prisma.$queryRaw.mock.calls.find((c) =>
+        c[0].values.includes('d1'),
+      )!;
+      expect(dmCall[0].values).toContain('me');
+      expect(dmCall[0].values).not.toContain('d2');
+    });
+
     it('does not query when the manager has no trucks', async () => {
       prisma.truck.findMany.mockResolvedValue([]);
       expect(await service.findMyTrucks('me', 'co')).toEqual([]);
