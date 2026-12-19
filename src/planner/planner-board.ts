@@ -1,0 +1,114 @@
+/**
+ * Pure rules of the dispatcher board (planner), kept apart from Prisma so
+ * they are unit-tested on their own.
+ *
+ * A truck sits in ONE column, decided by its current trip (the one
+ * `sortByProgress` puts first):
+ *   no open trip            → FREE
+ *   ON_WAY / ON_SITE        → LOADING   (heading to or at the loading place)
+ *   LOADED                  → UNLOADING (carrying the load)
+ *   ASSIGNED / ACCEPTED     → PLANNED   (given, the driver hasn't set off)
+ * ON_SITE only follows ON_WAY before loading (there is no "at unloading"
+ * status), so it always means the loading place.
+ */
+export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING' | 'PLANNED';
+
+export const BOARD_COLUMNS: BoardColumn[] = [
+  'FREE',
+  'LOADING',
+  'UNLOADING',
+  'PLANNED',
+];
+
+export function boardColumn(status: string | null | undefined): BoardColumn {
+  switch (status) {
+    case 'ON_WAY':
+    case 'ON_SITE':
+      return 'LOADING';
+    case 'LOADED':
+      return 'UNLOADING';
+    case 'ASSIGNED':
+    case 'ACCEPTED':
+      return 'PLANNED';
+    default:
+      return 'FREE';
+  }
+}
+
+export interface BoardStop {
+  id: string;
+  type: string;
+  order: number;
+  name: string | null;
+  address: string | null;
+  coords: string | null;
+  windowDate: string | null;
+  windowStart: string | null;
+  windowEnd: string | null;
+}
+
+/**
+ * The stop the truck is working towards: the first loading place until the
+ * load is on (status LOADED), then the first unloading place. Falls back to
+ * the first / last stop when the trip has no stop of that type.
+ */
+export function nextStop<T extends BoardStop>(
+  stops: T[],
+  status: string,
+): T | null {
+  if (stops.length === 0) return null;
+  const sorted = [...stops].sort((a, b) => a.order - b.order);
+  if (status === 'LOADED') {
+    return (
+      sorted.find((s) => s.type === 'UNLOADING') ?? sorted[sorted.length - 1]
+    );
+  }
+  return sorted.find((s) => s.type === 'LOADING') ?? sorted[0];
+}
+
+/**
+ * "YYYY-MM-DD HH:mm" of `now` on the wall clock of `timeZone`. Stop windows
+ * are stored as wall-clock strings with no zone, so they are compared with
+ * the viewer's clock, not UTC. An unknown zone falls back to Europe/Warsaw.
+ */
+export function wallClock(now: Date, timeZone: string): string {
+  const fmt = (tz: string) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = fmt(timeZone);
+  } catch {
+    parts = fmt('Europe/Warsaw');
+  }
+  const get = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+}
+
+/**
+ * Late = the window of the stop the truck is heading for has closed and the
+ * driver hasn't reached it yet: not on site for a loading place, not
+ * delivered for an unloading one. A stop with no date can't be late; with a
+ * date but no time the whole day counts (late from the next day).
+ */
+export function isLate(
+  stop: BoardStop | null,
+  status: string,
+  nowWallClock: string,
+): boolean {
+  if (!stop?.windowDate) return false;
+  const reached =
+    stop.type === 'LOADING'
+      ? status === 'ON_SITE' || status === 'LOADED'
+      : false;
+  if (reached) return false;
+  const until = stop.windowEnd ?? stop.windowStart ?? '23:59';
+  return nowWallClock > `${stop.windowDate} ${until}`;
+}

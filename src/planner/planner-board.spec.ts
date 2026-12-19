@@ -1,0 +1,125 @@
+import {
+  boardColumn,
+  isLate,
+  nextStop,
+  wallClock,
+  type BoardStop,
+} from './planner-board';
+
+const stop = (
+  id: string,
+  type: string,
+  order: number,
+  window: Partial<BoardStop> = {},
+): BoardStop => ({
+  id,
+  type,
+  order,
+  name: null,
+  address: id,
+  coords: null,
+  windowDate: null,
+  windowStart: null,
+  windowEnd: null,
+  ...window,
+});
+
+describe('planner board', () => {
+  describe('boardColumn', () => {
+    it('puts a truck without an open trip in FREE', () => {
+      expect(boardColumn(null)).toBe('FREE');
+      expect(boardColumn('DELIVERED')).toBe('FREE');
+    });
+
+    it('puts a trip the driver has not set off on in PLANNED', () => {
+      expect(boardColumn('ASSIGNED')).toBe('PLANNED');
+      expect(boardColumn('ACCEPTED')).toBe('PLANNED');
+    });
+
+    it('puts on-the-way and on-site in LOADING, loaded in UNLOADING', () => {
+      expect(boardColumn('ON_WAY')).toBe('LOADING');
+      expect(boardColumn('ON_SITE')).toBe('LOADING');
+      expect(boardColumn('LOADED')).toBe('UNLOADING');
+    });
+  });
+
+  describe('nextStop', () => {
+    const stops = [
+      stop('unload', 'UNLOADING', 2),
+      stop('ferry', 'WAYPOINT', 1),
+      stop('load', 'LOADING', 0),
+    ];
+
+    it('is the first loading place until the load is on', () => {
+      expect(nextStop(stops, 'ON_WAY')?.id).toBe('load');
+      expect(nextStop(stops, 'ASSIGNED')?.id).toBe('load');
+    });
+
+    it('is the first unloading place once loaded', () => {
+      expect(nextStop(stops, 'LOADED')?.id).toBe('unload');
+    });
+
+    it('falls back to the first / last stop, and to null with no stops', () => {
+      const onlyWaypoints = [
+        stop('a', 'WAYPOINT', 0),
+        stop('b', 'WAYPOINT', 1),
+      ];
+      expect(nextStop(onlyWaypoints, 'ON_WAY')?.id).toBe('a');
+      expect(nextStop(onlyWaypoints, 'LOADED')?.id).toBe('b');
+      expect(nextStop([], 'ON_WAY')).toBeNull();
+    });
+  });
+
+  describe('wallClock', () => {
+    it('reads the time on the wall clock of the zone', () => {
+      // 2026-12-19 14:05 UTC = 15:05 in Warsaw (CET).
+      const now = new Date('2026-12-19T14:05:00Z');
+      expect(wallClock(now, 'Europe/Warsaw')).toBe('2026-12-19 15:05');
+      expect(wallClock(now, 'Europe/London')).toBe('2026-12-19 14:05');
+    });
+
+    it('falls back to Warsaw for an unknown zone', () => {
+      const now = new Date('2026-12-19T23:30:00Z');
+      expect(wallClock(now, 'Not/AZone')).toBe('2026-12-20 00:30');
+    });
+  });
+
+  describe('isLate', () => {
+    const load = stop('load', 'LOADING', 0, {
+      windowDate: '2026-12-19',
+      windowStart: '13:00',
+      windowEnd: '15:00',
+    });
+    const unload = stop('unload', 'UNLOADING', 1, {
+      windowDate: '2026-12-20',
+      windowStart: '08:00',
+    });
+
+    it('is late when the window closed before the driver got there', () => {
+      expect(isLate(load, 'ON_WAY', '2026-12-19 15:01')).toBe(true);
+      expect(isLate(load, 'ON_WAY', '2026-12-19 15:00')).toBe(false);
+    });
+
+    it('is not late once on site at the loading place', () => {
+      expect(isLate(load, 'ON_SITE', '2026-12-19 18:00')).toBe(false);
+    });
+
+    it('uses the window start when there is no end', () => {
+      expect(isLate(unload, 'LOADED', '2026-12-20 08:01')).toBe(true);
+      expect(isLate(unload, 'LOADED', '2026-12-20 07:59')).toBe(false);
+    });
+
+    it('counts the whole day when there is a date but no time', () => {
+      const dayOnly = stop('d', 'UNLOADING', 0, { windowDate: '2026-12-20' });
+      expect(isLate(dayOnly, 'LOADED', '2026-12-20 23:00')).toBe(false);
+      expect(isLate(dayOnly, 'LOADED', '2026-12-21 00:00')).toBe(true);
+    });
+
+    it('is never late without a date', () => {
+      expect(
+        isLate(stop('x', 'LOADING', 0), 'ON_WAY', '2030-01-01 00:00'),
+      ).toBe(false);
+      expect(isLate(null, 'ON_WAY', '2030-01-01 00:00')).toBe(false);
+    });
+  });
+});

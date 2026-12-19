@@ -1,0 +1,269 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { fullName } from '../common/utils/full-name';
+import { OPEN_TRIP_STATUSES, sortByProgress } from '../trips/trip-order';
+import {
+  boardColumn,
+  isLate,
+  nextStop,
+  wallClock,
+  type BoardColumn,
+} from './planner-board';
+
+export type BoardScope = 'my' | 'all';
+
+const DEFAULT_TZ = 'Europe/Warsaw';
+
+const STOP_SELECT = {
+  id: true,
+  type: true,
+  order: true,
+  name: true,
+  address: true,
+  coords: true,
+  windowDate: true,
+  windowStart: true,
+  windowEnd: true,
+} as const;
+
+export interface BoardMessage {
+  content: string;
+  kind: 'text' | 'file' | 'voice';
+  senderId: string;
+  senderName: string;
+  mine: boolean;
+  createdAt: string;
+}
+
+type MsgRow = {
+  key: string;
+  content: string | null;
+  kind: 'text' | 'file' | 'voice';
+  senderId: string;
+  createdAt: Date;
+};
+
+@Injectable()
+export class PlannerService {
+  constructor(private prisma: PrismaService) {}
+
+  /**
+   * The dispatcher board: every active truck of the caller's company (or only
+   * the ones they manage), each in the column of its current trip.
+   *
+   * Privacy follows the chat rules: a card's last message comes only from
+   * chats the caller takes part in — the trip chat sessions they manage, and
+   * their own direct messages with the driver of an idle truck. Another
+   * manager's truck shows its status but never their conversation.
+   */
+  async board(userId: string, scope: BoardScope) {
+    // companyId from the DB: AdminInterceptor nulls it on the request for ADMIN.
+    const me = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true, timezone: true },
+    });
+    const now = wallClock(new Date(), me?.timezone || DEFAULT_TZ);
+    if (!me?.companyId) return { now, trucks: [] };
+
+    const trucks = await this.prisma.truck.findMany({
+      where: {
+        companyId: me.companyId,
+        isActive: true,
+        ...(scope === 'my' && { managerId: userId }),
+      },
+      orderBy: { plate: 'asc' },
+      select: {
+        id: true,
+        plate: true,
+        manager: { select: { id: true, firstName: true, lastName: true } },
+        currentDriver: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            avatar: true,
+            status: true,
+            statusUntil: true,
+            lastSeenAt: true,
+          },
+        },
+        trips: {
+          where: { deletedAt: null, status: { in: [...OPEN_TRIP_STATUSES] } },
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            orderNumber: true,
+            createdAt: true,
+            stops: { select: STOP_SELECT, orderBy: { order: 'asc' } },
+          },
+        },
+      },
+    });
+
+    const rows = trucks.map((t) => {
+      const [current, ...queued] = sortByProgress(t.trips);
+      return { truck: t, current: current ?? null, queued: queued.length };
+    });
+
+    const freeTruckIds = rows.filter((r) => !r.current).map((r) => r.truck.id);
+    const idleDriverIds = rows
+      .filter((r) => !r.current && r.truck.currentDriver)
+      .map((r) => r.truck.currentDriver!.id);
+    const currentTripIds = rows
+      .filter((r) => r.current)
+      .map((r) => r.current.id);
+
+    const [lastDelivery, tripMsgs, dmMsgs] = await Promise.all([
+      this.lastDeliveryByTruck(freeTruckIds),
+      this.lastTripMessages(userId, currentTripIds),
+      this.lastDirectMessages(userId, idleDriverIds),
+    ]);
+    const names = await this.senderNames([
+      ...[...tripMsgs.values(), ...dmMsgs.values()].map((m) => m.senderId),
+    ]);
+    const toMessage = (m: MsgRow | undefined): BoardMessage | null =>
+      m
+        ? {
+            content: m.content ?? '',
+            kind: m.kind,
+            senderId: m.senderId,
+            senderName: names.get(m.senderId) ?? '',
+            mine: m.senderId === userId,
+            createdAt: new Date(m.createdAt).toISOString(),
+          }
+        : null;
+
+    return {
+      now,
+      trucks: rows.map(({ truck, current, queued }) => {
+        const column: BoardColumn = boardColumn(current?.status);
+        const next = current ? nextStop(current.stops, current.status) : null;
+        return {
+          id: truck.id,
+          plate: truck.plate,
+          column,
+          manager: truck.manager,
+          driver: truck.currentDriver,
+          trip: current && {
+            id: current.id,
+            title: current.title,
+            status: current.status,
+            orderNumber: current.orderNumber,
+            nextStop: next,
+            late: isLate(next, current.status, now),
+          },
+          queued,
+          lastDelivery: current ? null : (lastDelivery.get(truck.id) ?? null),
+          lastMessage: current
+            ? toMessage(tripMsgs.get(current.id))
+            : truck.currentDriver
+              ? toMessage(dmMsgs.get(truck.currentDriver.id))
+              : null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Where and when each idle truck finished its last trip: the last
+   * unloading stop of its newest delivered trip, and when it was delivered.
+   */
+  private async lastDeliveryByTruck(truckIds: string[]) {
+    const map = new Map<string, { address: string | null; at: string }>();
+    if (truckIds.length === 0) return map;
+    const rows = await this.prisma.$queryRaw<
+      { truckId: string; address: string | null; at: Date }[]
+    >(Prisma.sql`
+      SELECT DISTINCT ON (t."truckId")
+        t."truckId",
+        (SELECT s.address FROM "TripStop" s
+          WHERE s."tripId" = t.id
+          ORDER BY (s.type = 'UNLOADING') DESC, s."order" DESC
+          LIMIT 1) AS address,
+        COALESCE(
+          (SELECT ev."createdAt" FROM "TripStatusEvent" ev
+            WHERE ev."tripId" = t.id AND ev."toStatus" = 'DELIVERED'
+            ORDER BY ev."createdAt" DESC LIMIT 1),
+          t."updatedAt") AS at
+      FROM "Trip" t
+      WHERE t."truckId" IN (${Prisma.join(truckIds)})
+        AND t.status = 'DELIVERED'
+        AND t."deletedAt" IS NULL
+      ORDER BY t."truckId", t."updatedAt" DESC
+    `);
+    for (const r of rows) {
+      map.set(r.truckId, {
+        address: r.address,
+        at: new Date(r.at).toISOString(),
+      });
+    }
+    return map;
+  }
+
+  /** Newest message or file of each trip, from chat sessions I manage. */
+  private async lastTripMessages(userId: string, tripIds: string[]) {
+    const map = new Map<string, MsgRow>();
+    if (tripIds.length === 0) return map;
+    const ids = Prisma.join(tripIds);
+    const rows = await this.prisma.$queryRaw<MsgRow[]>(Prisma.sql`
+      SELECT DISTINCT ON (x.key) x.*
+      FROM (
+        SELECT m."tripId" AS key, m.content, 'text' AS kind,
+               m."senderId", m."createdAt"
+        FROM "Message" m
+        JOIN "TripChatSession" s ON s.id = m."sessionId"
+        WHERE m."tripId" IN (${ids})
+          AND s."managerId" = ${userId}
+          AND m."isSystem" = false
+          AND m."deletedAt" IS NULL
+        UNION ALL
+        SELECT td."tripId" AS key,
+               COALESCE(NULLIF(td.caption, ''), td."fileName") AS content,
+               CASE WHEN td."fileType" = 'AUDIO' THEN 'voice' ELSE 'file' END AS kind,
+               td."uploadedBy" AS "senderId", td."createdAt"
+        FROM "TripDocument" td
+        JOIN "Trip" t ON t.id = td."tripId"
+        WHERE td."tripId" IN (${ids})
+          AND t."managerId" = ${userId}
+          AND td."deletedAt" IS NULL
+      ) x
+      ORDER BY x.key, x."createdAt" DESC
+    `);
+    for (const r of rows) map.set(r.key, r);
+    return map;
+  }
+
+  /** Newest direct message between me and each of these drivers. */
+  private async lastDirectMessages(userId: string, peerIds: string[]) {
+    const map = new Map<string, MsgRow>();
+    if (peerIds.length === 0) return map;
+    const ids = Prisma.join(peerIds);
+    const rows = await this.prisma.$queryRaw<MsgRow[]>(Prisma.sql`
+      SELECT DISTINCT ON (key)
+        CASE WHEN dm."senderId" = ${userId} THEN dm."receiverId"
+             ELSE dm."senderId" END AS key,
+        dm.content, 'text' AS kind, dm."senderId", dm."createdAt"
+      FROM "DirectMessage" dm
+      WHERE dm."deletedAt" IS NULL
+        AND ((dm."senderId" = ${userId} AND dm."receiverId" IN (${ids}))
+          OR (dm."receiverId" = ${userId} AND dm."senderId" IN (${ids})))
+      ORDER BY key, dm."createdAt" DESC
+    `);
+    for (const r of rows) map.set(r.key, r);
+    return map;
+  }
+
+  private async senderNames(ids: string[]) {
+    const unique = [...new Set(ids)];
+    const map = new Map<string, string>();
+    if (unique.length === 0) return map;
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, firstName: true, lastName: true },
+    });
+    for (const u of users) map.set(u.id, fullName(u));
+    return map;
+  }
+}
