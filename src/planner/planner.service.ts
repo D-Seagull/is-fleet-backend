@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { fullName } from '../common/utils/full-name';
@@ -49,6 +49,57 @@ type MsgRow = {
 @Injectable()
 export class PlannerService {
   constructor(private prisma: PrismaService) {}
+
+  /**
+   * A trip's status history for the planner panel's status strip: when it
+   * was created, then every status change with who made it. Any trip of the
+   * caller's company (like the board's "all" view).
+   */
+  async tripHistory(userId: string, tripId: string) {
+    const me = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true },
+    });
+    const trip = me?.companyId
+      ? await this.prisma.trip.findFirst({
+          where: { id: tripId, companyId: me.companyId },
+          select: {
+            createdAt: true,
+            statusEvents: {
+              orderBy: { createdAt: 'asc' },
+              select: {
+                fromStatus: true,
+                toStatus: true,
+                actorId: true,
+                actorRole: true,
+                createdAt: true,
+              },
+            },
+          },
+        })
+      : null;
+    if (!trip) throw new NotFoundException('errors.tripNotFound');
+    const actorIds = [
+      ...new Set(trip.statusEvents.map((e) => e.actorId).filter(Boolean)),
+    ] as string[];
+    const actors = actorIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, firstName: true, lastName: true },
+        })
+      : [];
+    const name = new Map(actors.map((u) => [u.id, fullName(u)]));
+    return {
+      createdAt: trip.createdAt.toISOString(),
+      events: trip.statusEvents.map((e) => ({
+        from: e.fromStatus,
+        to: e.toStatus,
+        at: e.createdAt.toISOString(),
+        actorName: e.actorId ? (name.get(e.actorId) ?? null) : null,
+        actorRole: e.actorRole,
+      })),
+    };
+  }
 
   /**
    * The dispatcher board: every active truck of the caller's company (or only

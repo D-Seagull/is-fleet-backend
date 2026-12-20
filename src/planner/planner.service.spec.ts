@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PlannerService } from './planner.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -12,6 +13,7 @@ describe('PlannerService.board', () => {
   let prisma: {
     user: Record<string, jest.Mock>;
     truck: Record<string, jest.Mock>;
+    trip: Record<string, jest.Mock>;
     dayPlan: Record<string, jest.Mock>;
     $queryRaw: jest.Mock;
   };
@@ -48,6 +50,7 @@ describe('PlannerService.board', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       truck: { findMany: jest.fn().mockResolvedValue([]) },
+      trip: { findFirst: jest.fn().mockResolvedValue(null) },
       dayPlan: { findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
@@ -203,5 +206,55 @@ describe('PlannerService.board', () => {
       content: 'Free now',
       mine: true,
     });
+  });
+
+  it('gives a trip status history only inside the caller company, with actor names', async () => {
+    await expect(service.tripHistory('me', 't')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(prisma.trip.findFirst.mock.calls[0][0].where).toEqual({
+      id: 't',
+      companyId: 'co',
+    });
+
+    prisma.trip.findFirst.mockResolvedValue({
+      createdAt: new Date('2026-12-20T08:00:00Z'),
+      statusEvents: [
+        {
+          fromStatus: 'ASSIGNED',
+          toStatus: 'ON_WAY',
+          actorId: 'd',
+          actorRole: 'DRIVER',
+          createdAt: new Date('2026-12-20T09:00:00Z'),
+        },
+        {
+          fromStatus: 'ON_WAY',
+          toStatus: 'DELIVERED',
+          actorId: null,
+          actorRole: null,
+          createdAt: new Date('2026-12-20T10:00:00Z'),
+        },
+      ],
+    });
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'd', firstName: 'Kar', lastName: 'Ol' },
+    ]);
+    const res = await service.tripHistory('me', 't');
+    expect(res.events).toEqual([
+      {
+        from: 'ASSIGNED',
+        to: 'ON_WAY',
+        at: '2026-12-20T09:00:00.000Z',
+        actorName: 'Kar Ol',
+        actorRole: 'DRIVER',
+      },
+      {
+        from: 'ON_WAY',
+        to: 'DELIVERED',
+        at: '2026-12-20T10:00:00.000Z',
+        actorName: null,
+        actorRole: null,
+      },
+    ]);
   });
 });

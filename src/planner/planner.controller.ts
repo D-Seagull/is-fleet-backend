@@ -44,6 +44,16 @@ export class PlannerController {
     return this.planner.board(userId, query.scope ?? 'my');
   }
 
+  /** A trip's status history (the panel's status strip). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('trips/:tripId/history')
+  tripHistory(
+    @GetUser('id') userId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+  ) {
+    return this.planner.tripHistory(userId, tripId);
+  }
+
   /** The plan of one truck for one day, or null. */
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @Get('day-plan')
