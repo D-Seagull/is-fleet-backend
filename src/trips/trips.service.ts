@@ -756,7 +756,6 @@ export class TripsService {
           data: {
             truckId: target.id,
             driverId: target.currentDriverId,
-            status: 'ASSIGNED',
           },
           include: tripInclude,
         }),
@@ -765,7 +764,6 @@ export class TripsService {
           data: {
             truckId: thirdTruck.id,
             driverId: thirdTruck.currentDriverId,
-            status: 'ASSIGNED',
           },
           include: tripInclude,
         }),
@@ -1058,7 +1056,9 @@ export class TripsService {
   ) {
     const updated = await this.prisma.trip.update({
       where: { id: tripId },
-      data: { truckId, driverId: newDriverId, status: 'ASSIGNED' },
+      // Only the truck (and its driver) change: the trip keeps its status —
+      // a load moved to another truck on the road is still loaded.
+      data: { truckId, driverId: newDriverId },
       include: tripInclude,
     });
     return this.afterTripMoved(
@@ -1135,8 +1135,11 @@ export class TripsService {
       triggeredById,
     );
 
-    // Пуш новому водієві. Тип NEW_TRIP навмисно: застосунок водія вже вміє
-    // показати його з кнопкою «ОК», яка переводить рейс в ACCEPTED.
+    // Пуш новому водієві. Рейс, якого ще не прийняли, — NEW_TRIP: застосунок
+    // водія показує його з кнопкою «ОК», яка переводить рейс в ACCEPTED.
+    // Рейс, що вже в роботі, зберігає статус, тож «ОК → ACCEPTED» відкотив би
+    // його назад: для нього інший тип, який застосунок показує як звичайне
+    // повідомлення.
     const loadingStop = updated.stops.find((s) => s.type === 'LOADING');
     const address = loadingStop?.address?.trim();
     await this.push.sendLocalizedToUsers(
@@ -1145,7 +1148,13 @@ export class TripsService {
         title: t(lang, 'push.newLoading'),
         body: address ? address : updated.title,
       }),
-      { data: { type: 'NEW_TRIP', tripId, truckId } },
+      {
+        data: {
+          type: updated.status === 'ASSIGNED' ? 'NEW_TRIP' : 'TRUCK_CHANGED',
+          tripId,
+          truckId,
+        },
+      },
     );
 
     // The previous driver's live sockets must leave the trip room.

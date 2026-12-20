@@ -17,7 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { PlannerService } from './planner.service';
-import { BoardQueryDto } from './dto/board-query.dto';
+import { BoardQueryDto, CalendarQueryDto } from './dto/board-query.dto';
 import { DayPlanService } from './day-plan.service';
 import {
   DayPlanQueryDto,
@@ -42,6 +42,18 @@ export class PlannerController {
   @Get('board')
   board(@GetUser('id') userId: string, @Query() query: BoardQueryDto) {
     return this.planner.board(userId, query.scope ?? 'my');
+  }
+
+  /** The calendar plan: trips by day and day-plan state, per truck. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('calendar')
+  calendar(@GetUser('id') userId: string, @Query() query: CalendarQueryDto) {
+    return this.planner.calendar(
+      userId,
+      query.scope ?? 'my',
+      query.from,
+      query.days,
+    );
   }
 
   /** A trip's status history (the panel's status strip). */

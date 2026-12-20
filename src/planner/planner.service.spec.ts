@@ -284,3 +284,110 @@ describe('PlannerService.board', () => {
     ]);
   });
 });
+
+describe('PlannerService.calendar', () => {
+  let service: PlannerService;
+  let prisma: {
+    user: Record<string, jest.Mock>;
+    trip: Record<string, jest.Mock>;
+    tripStop: Record<string, jest.Mock>;
+    dayPlan: Record<string, jest.Mock>;
+  };
+  const trip = (
+    id: string,
+    truckId: string,
+    status: string,
+    at: number,
+    lastPhase?: string,
+  ) => ({
+    id,
+    truckId,
+    title: `T ${id}`,
+    status,
+    orderNumber: null,
+    createdAt: new Date(at),
+    stops: [],
+    statusEvents: lastPhase ? [{ toStatus: lastPhase }] : [],
+  });
+
+  beforeEach(async () => {
+    prisma = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue({ companyId: 'co' }),
+      },
+      trip: { findMany: jest.fn().mockResolvedValue([]) },
+      tripStop: { findFirst: jest.fn().mockResolvedValue(null) },
+      dayPlan: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const moduleRef = await Test.createTestingModule({
+      providers: [PlannerService, { provide: PrismaService, useValue: prisma }],
+    }).compile();
+    service = moduleRef.get(PlannerService);
+  });
+
+  it('runs to the Sunday after the last queued stop without `days`', async () => {
+    prisma.tripStop.findFirst
+      .mockResolvedValueOnce({ windowDate: '2027-01-07' }) // a Thursday
+      .mockResolvedValueOnce({ windowEndDate: '2027-01-08' });
+    const res = await service.calendar('me', 'my', '2026-12-28');
+    expect(res).toMatchObject({ from: '2026-12-28', to: '2027-01-10' });
+  });
+
+  it('shows one week when the queue ends sooner, and caps a long one', async () => {
+    expect((await service.calendar('me', 'my', '2026-12-28')).to).toBe(
+      '2027-01-03',
+    );
+    prisma.tripStop.findFirst.mockResolvedValueOnce({
+      windowDate: '2027-12-01',
+    });
+    expect((await service.calendar('me', 'my', '2026-12-28')).to).toBe(
+      '2027-02-28',
+    );
+  });
+
+  it('reads the range in the caller company and scope', async () => {
+    const res = await service.calendar('me', 'my', '2026-12-28', 7);
+    expect(res).toMatchObject({ from: '2026-12-28', to: '2027-01-03' });
+    const where = prisma.trip.findMany.mock.calls[0][0].where;
+    expect(where.companyId).toBe('co');
+    expect(where.truck).toEqual({
+      companyId: 'co',
+      isActive: true,
+      managerId: 'me',
+    });
+    expect(prisma.dayPlan.findMany.mock.calls[0][0].where.date).toEqual({
+      gte: '2026-12-28',
+      lte: '2027-01-03',
+    });
+  });
+
+  it('marks the current open trip per truck, the rest stay queued', async () => {
+    prisma.trip.findMany.mockResolvedValue([
+      trip('q', 'A', 'ASSIGNED', 2),
+      trip('c', 'A', 'ON_WAY', 1, 'LOADED'),
+      trip('d', 'A', 'DELIVERED', 0),
+      trip('b', 'B', 'ACCEPTED', 3),
+    ]);
+    prisma.dayPlan.findMany.mockResolvedValue([
+      { truckId: 'A', date: '2026-12-28', sentAt: new Date() },
+      { truckId: 'B', date: '2026-12-29', sentAt: null },
+    ]);
+    const res = await service.calendar('me', 'all', '2026-12-28', 7);
+    const by = new Map(res.trips.map((t) => [t.id, t]));
+    expect(by.get('c')).toMatchObject({ current: true, loaded: true });
+    expect(by.get('q')).toMatchObject({ current: false, loaded: false });
+    expect(by.get('d')?.current).toBe(false);
+    expect(by.get('b')?.current).toBe(true);
+    expect(res.plans).toEqual([
+      { truckId: 'A', date: '2026-12-28', sent: true },
+      { truckId: 'B', date: '2026-12-29', sent: false },
+    ]);
+  });
+
+  it('returns nothing without a company', async () => {
+    prisma.user.findUnique.mockResolvedValue({ companyId: null });
+    const res = await service.calendar('me', 'all', '2026-12-28', 7);
+    expect(res.trips).toEqual([]);
+    expect(prisma.trip.findMany).not.toHaveBeenCalled();
+  });
+});

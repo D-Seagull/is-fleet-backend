@@ -46,6 +46,16 @@ type MsgRow = {
   createdAt: Date;
 };
 
+/** The calendar's "to the end of the queue" range is capped at this. */
+const QUEUE_MAX_DAYS = 63;
+
+/** "YYYY-MM-DD" + n days. */
+function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
 @Injectable()
 export class PlannerService {
   constructor(private prisma: PrismaService) {}
@@ -99,6 +109,163 @@ export class PlannerService {
         actorRole: e.actorRole,
       })),
     };
+  }
+
+  /**
+   * The calendar plan for `days` days from `from`: the trips of the board's
+   * trucks (same scope rule) — every open one, plus finished ones with a stop
+   * in the range — and which days already have a day plan. The client joins
+   * them to the board's trucks by `truckId`.
+   *
+   * Per truck the open trip `sortByProgress` puts first is `current`; the
+   * other open ones are queued.
+   *
+   * Without `days` the range runs to the Sunday of the week of the last
+   * dated stop of the open trips (at least one week, at most QUEUE_MAX_DAYS).
+   */
+  async calendar(
+    userId: string,
+    scope: BoardScope,
+    from: string,
+    days?: number,
+  ) {
+    const me = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true },
+    });
+    if (!me?.companyId) {
+      return { from, to: addDays(from, (days ?? 7) - 1), trips: [], plans: [] };
+    }
+
+    const truckWhere: Prisma.TruckWhereInput = {
+      companyId: me.companyId,
+      isActive: true,
+      ...(scope === 'my' && { managerId: userId }),
+    };
+    const to = days
+      ? addDays(from, days - 1)
+      : await this.queueEnd(me.companyId, truckWhere, from);
+    const inRange = { gte: from, lte: to };
+    const [trips, plans] = await Promise.all([
+      this.prisma.trip.findMany({
+        where: {
+          companyId: me.companyId,
+          deletedAt: null,
+          truck: truckWhere,
+          OR: [
+            { status: { in: [...OPEN_TRIP_STATUSES] } },
+            {
+              stops: {
+                some: {
+                  OR: [{ windowDate: inRange }, { windowEndDate: inRange }],
+                },
+              },
+            },
+          ],
+        },
+        select: {
+          id: true,
+          truckId: true,
+          title: true,
+          status: true,
+          orderNumber: true,
+          createdAt: true,
+          stops: {
+            select: {
+              id: true,
+              type: true,
+              order: true,
+              name: true,
+              address: true,
+              windowDate: true,
+              windowStart: true,
+              windowEnd: true,
+              windowEndDate: true,
+            },
+            orderBy: { order: 'asc' },
+          },
+          statusEvents: {
+            where: { toStatus: { in: ['LOADED', 'ASSIGNED', 'ACCEPTED'] } },
+            select: { toStatus: true },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
+      }),
+      this.prisma.dayPlan.findMany({
+        where: { companyId: me.companyId, truck: truckWhere, date: inRange },
+        select: { truckId: true, date: true, sentAt: true },
+      }),
+    ]);
+
+    const openByTruck = new Map<string, typeof trips>();
+    for (const t of trips) {
+      if (!(OPEN_TRIP_STATUSES as readonly string[]).includes(t.status))
+        continue;
+      openByTruck.set(t.truckId, [...(openByTruck.get(t.truckId) ?? []), t]);
+    }
+    const currentIds = new Set(
+      [...openByTruck.values()].map((list) => sortByProgress(list)[0].id),
+    );
+
+    return {
+      from,
+      to,
+      trips: trips.map((t) => ({
+        id: t.id,
+        truckId: t.truckId,
+        title: t.title,
+        status: t.status,
+        orderNumber: t.orderNumber,
+        stops: t.stops,
+        loaded: wasLoaded(t.status, t.statusEvents?.[0]?.toStatus),
+        current: currentIds.has(t.id),
+      })),
+      plans: plans.map((p) => ({
+        truckId: p.truckId,
+        date: p.date,
+        sent: !!p.sentAt,
+      })),
+    };
+  }
+
+  /**
+   * The Sunday after the last dated stop of the open trips (one week from
+   * `from` at least, QUEUE_MAX_DAYS at most).
+   */
+  private async queueEnd(
+    companyId: string,
+    truckWhere: Prisma.TruckWhereInput,
+    from: string,
+  ): Promise<string> {
+    const trip = {
+      companyId,
+      deletedAt: null,
+      status: { in: [...OPEN_TRIP_STATUSES] },
+      truck: truckWhere,
+    };
+    const [byStart, byEnd] = await Promise.all([
+      this.prisma.tripStop.findFirst({
+        where: { trip, windowDate: { not: null } },
+        orderBy: { windowDate: 'desc' },
+        select: { windowDate: true },
+      }),
+      this.prisma.tripStop.findFirst({
+        where: { trip, windowEndDate: { not: null } },
+        orderBy: { windowEndDate: 'desc' },
+        select: { windowEndDate: true },
+      }),
+    ]);
+    const last = [byStart?.windowDate, byEnd?.windowEndDate, addDays(from, 6)]
+      .filter((d): d is string => !!d)
+      .sort()
+      .pop()!;
+    const sunday = addDays(
+      last,
+      (7 - new Date(`${last}T12:00:00Z`).getUTCDay()) % 7,
+    );
+    const max = addDays(from, QUEUE_MAX_DAYS - 1);
+    return sunday > max ? max : sunday;
   }
 
   /**

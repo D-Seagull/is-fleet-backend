@@ -16,11 +16,7 @@
  */
 export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING';
 
-export const BOARD_COLUMNS: BoardColumn[] = [
-  'FREE',
-  'LOADING',
-  'UNLOADING',
-];
+export const BOARD_COLUMNS: BoardColumn[] = ['FREE', 'LOADING', 'UNLOADING'];
 
 export function boardColumn(
   status: string | null | undefined,
