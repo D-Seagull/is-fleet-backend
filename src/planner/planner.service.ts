@@ -96,6 +96,7 @@ export class PlannerService {
             title: true,
             status: true,
             orderNumber: true,
+            managerId: true,
             createdAt: true,
             stops: { select: STOP_SELECT, orderBy: { order: 'asc' } },
           },
@@ -116,10 +117,11 @@ export class PlannerService {
       .filter((r) => r.current)
       .map((r) => r.current.id);
 
-    const [lastDelivery, tripMsgs, dmMsgs] = await Promise.all([
+    const [lastDelivery, tripMsgs, dmMsgs, planned] = await Promise.all([
       this.lastDeliveryByTruck(freeTruckIds),
       this.lastTripMessages(userId, currentTripIds),
       this.lastDirectMessages(userId, idleDriverIds),
+      this.sentPlans(me.companyId, now.slice(0, 10)),
     ]);
     const names = await this.senderNames([
       ...[...tripMsgs.values(), ...dmMsgs.values()].map((m) => m.senderId),
@@ -152,10 +154,14 @@ export class PlannerService {
             title: current.title,
             status: current.status,
             orderNumber: current.orderNumber,
+            // Who writes in the trip chat (the day plan goes there when it's me).
+            managerId: current.managerId,
             nextStop: next,
             late: isLate(next, current.status, now),
           },
           queued,
+          /** Today's day plan already went to the driver. */
+          planSent: planned.has(truck.id),
           lastDelivery: current ? null : (lastDelivery.get(truck.id) ?? null),
           lastMessage: current
             ? toMessage(tripMsgs.get(current.id))
@@ -165,6 +171,15 @@ export class PlannerService {
         };
       }),
     };
+  }
+
+  /** Trucks whose day plan for `date` was sent. */
+  private async sentPlans(companyId: string, date: string) {
+    const rows = await this.prisma.dayPlan.findMany({
+      where: { companyId, date, sentAt: { not: null } },
+      select: { truckId: true },
+    });
+    return new Set(rows.map((r) => r.truckId));
   }
 
   /**

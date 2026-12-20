@@ -1,0 +1,165 @@
+import { Test } from '@nestjs/testing';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { DayPlanService } from './day-plan.service';
+import { PrismaService } from 'src/prisma/prisma.service';
+
+describe('DayPlanService', () => {
+  let service: DayPlanService;
+  let prisma: {
+    user: Record<string, jest.Mock>;
+    truck: Record<string, jest.Mock>;
+    dayPlan: Record<string, jest.Mock>;
+    savedParking: Record<string, jest.Mock>;
+    alarm: Record<string, jest.Mock>;
+  };
+
+  const asRole = (role: string) =>
+    prisma.user.findUnique.mockResolvedValue({ companyId: 'co', role });
+
+  beforeEach(async () => {
+    prisma = {
+      user: { findUnique: jest.fn() },
+      alarm: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        create: jest.fn().mockResolvedValue({ id: 'new-alarm' }),
+      },
+      truck: {
+        findFirst: jest.fn().mockResolvedValue({ managerId: 'other' }),
+      },
+      dayPlan: {
+        findUnique: jest.fn(),
+        upsert: jest.fn().mockResolvedValue({ id: 'p' }),
+        update: jest.fn().mockResolvedValue({ id: 'p' }),
+      },
+      savedParking: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest.fn().mockResolvedValue({ id: 'k' }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const moduleRef = await Test.createTestingModule({
+      providers: [DayPlanService, { provide: PrismaService, useValue: prisma }],
+    }).compile();
+    service = moduleRef.get(DayPlanService);
+  });
+
+  const dto = { truckId: 't', date: '2026-12-20' };
+
+  it('looks the truck up inside the caller company (from the DB)', async () => {
+    asRole('ADMIN');
+    await service.save('me', { ...dto, parkingName: '  Saverne ' });
+    expect(prisma.truck.findFirst.mock.calls[0][0].where).toEqual({
+      id: 't',
+      companyId: 'co',
+    });
+    const arg = prisma.dayPlan.upsert.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      truckId_date: { truckId: 't', date: '2026-12-20' },
+    });
+    expect(arg.create).toMatchObject({
+      companyId: 'co',
+      parkingName: 'Saverne',
+      parkingAddress: null,
+      parkingGuarded: false,
+      createdById: 'me',
+    });
+    expect(arg.update).toMatchObject({ updatedById: 'me' });
+  });
+
+  it("refuses a manager planning another manager's truck, but lets them read it", async () => {
+    asRole('MANAGER');
+    await expect(service.save('me', dto)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(service.get('me', 't', '2026-12-20')).resolves.toBeUndefined();
+    prisma.truck.findFirst.mockResolvedValue({ managerId: 'me' });
+    await expect(service.save('me', dto)).resolves.toEqual({ id: 'p' });
+  });
+
+  it('lets a teamlead plan any truck of the company', async () => {
+    asRole('TEAMLEAD');
+    await expect(service.save('me', dto)).resolves.toEqual({ id: 'p' });
+  });
+
+  it('404s a truck of another company and a user without a company', async () => {
+    asRole('MANAGER');
+    prisma.truck.findFirst.mockResolvedValue(null);
+    await expect(service.save('me', dto)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    prisma.user.findUnique.mockResolvedValue({
+      companyId: null,
+      role: 'ADMIN',
+    });
+    await expect(service.parkings('me')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it("replaces the plan's alarm on send, made by the server for the current driver", async () => {
+    asRole('ADMIN');
+    prisma.truck.findFirst.mockResolvedValue({
+      managerId: 'x',
+      currentDriverId: 'drv',
+    });
+    prisma.dayPlan.findUnique.mockResolvedValue({
+      truckId: 't',
+      alarmId: 'old',
+    });
+    await service.markSent('me', 'p', {
+      alarmTime: '2026-12-21T06:00',
+      alarmTitle: 'План',
+    });
+    expect(prisma.alarm.deleteMany.mock.calls[0][0].where).toEqual({
+      id: 'old',
+      companyId: 'co',
+    });
+    expect(prisma.alarm.create.mock.calls[0][0].data).toMatchObject({
+      companyId: 'co',
+      createdById: 'me',
+      targetUserId: 'drv',
+      title: 'План',
+    });
+    expect(prisma.dayPlan.update.mock.calls[0][0].data).toMatchObject({
+      sentById: 'me',
+      alarmId: 'new-alarm',
+    });
+  });
+
+  it('sends without an alarm: the old one goes, none is made', async () => {
+    asRole('ADMIN');
+    prisma.truck.findFirst.mockResolvedValue({
+      managerId: 'x',
+      currentDriverId: 'drv',
+    });
+    prisma.dayPlan.findUnique.mockResolvedValue({
+      truckId: 't',
+      alarmId: 'old',
+    });
+    await service.markSent('me', 'p', {});
+    expect(prisma.alarm.deleteMany).toHaveBeenCalled();
+    expect(prisma.alarm.create).not.toHaveBeenCalled();
+    expect(prisma.dayPlan.update.mock.calls[0][0].data.alarmId).toBeNull();
+  });
+
+  it('saves a parking by trimmed name and deletes only inside the company', async () => {
+    asRole('MANAGER');
+    await service.saveParking('me', {
+      name: ' Saverne ',
+      coords: '48.7, 7.3',
+      guarded: true,
+    });
+    expect(prisma.savedParking.upsert.mock.calls[0][0].where).toEqual({
+      companyId_name: { companyId: 'co', name: 'Saverne' },
+    });
+    await service.removeParking('me', 'k');
+    expect(prisma.savedParking.deleteMany.mock.calls[0][0].where).toEqual({
+      id: 'k',
+      companyId: 'co',
+    });
+    prisma.savedParking.deleteMany.mockResolvedValue({ count: 0 });
+    await expect(service.removeParking('me', 'x')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+});

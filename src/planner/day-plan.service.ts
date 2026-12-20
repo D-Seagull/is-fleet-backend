@@ -1,0 +1,185 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { parseAlarmTime } from '../alarms/alarm-time';
+import type {
+  MarkDayPlanSentDto,
+  SaveDayPlanDto,
+  SaveParkingDto,
+} from './dto/day-plan.dto';
+
+const trimOrNull = (v: string | null | undefined) => {
+  const t = v?.trim();
+  return t ? t : null;
+};
+
+/**
+ * Day plans ("План на день") and the company's saved parkings.
+ *
+ * A plan belongs to a truck of the caller's company. ADMIN and TEAMLEAD plan
+ * any truck of the company; a MANAGER only the trucks they manage (they still
+ * see the others on the board, read-only). The message itself goes out
+ * through the normal chat send on the client, so delivery, pushes and
+ * translation work exactly like a typed message; the server only records it.
+ */
+@Injectable()
+export class DayPlanService {
+  constructor(private prisma: PrismaService) {}
+
+  /** companyId + role from the DB: AdminInterceptor nulls companyId for ADMIN. */
+  private async me(userId: string) {
+    const me = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true, role: true },
+    });
+    if (!me?.companyId) throw new ForbiddenException('errors.forbidden');
+    return { companyId: me.companyId, role: me.role };
+  }
+
+  private async truckFor(
+    userId: string,
+    truckId: string,
+    write: boolean,
+  ): Promise<{ companyId: string; driverId: string | null }> {
+    const me = await this.me(userId);
+    const truck = await this.prisma.truck.findFirst({
+      where: { id: truckId, companyId: me.companyId },
+      select: { managerId: true, currentDriverId: true },
+    });
+    if (!truck) throw new NotFoundException('errors.truckNotFound');
+    if (write && me.role === 'MANAGER' && truck.managerId !== userId) {
+      throw new ForbiddenException('errors.forbidden');
+    }
+    return { companyId: me.companyId, driverId: truck.currentDriverId };
+  }
+
+  async get(userId: string, truckId: string, date: string) {
+    await this.truckFor(userId, truckId, false);
+    return this.prisma.dayPlan.findUnique({
+      where: { truckId_date: { truckId, date } },
+    });
+  }
+
+  async save(userId: string, dto: SaveDayPlanDto) {
+    const { companyId } = await this.truckFor(userId, dto.truckId, true);
+    const fields = {
+      parkingName: trimOrNull(dto.parkingName),
+      parkingAddress: trimOrNull(dto.parkingAddress),
+      parkingCoords: trimOrNull(dto.parkingCoords),
+      parkingGuarded: dto.parkingGuarded ?? false,
+      pauseHours: dto.pauseHours ?? null,
+      arrivalTime: dto.arrivalTime ?? null,
+      arrivalStopId: dto.arrivalStopId ?? null,
+      ref: trimOrNull(dto.ref),
+      info: trimOrNull(dto.info),
+      alarmAt: dto.alarmAt ? new Date(dto.alarmAt) : null,
+    };
+    return this.prisma.dayPlan.upsert({
+      where: { truckId_date: { truckId: dto.truckId, date: dto.date } },
+      create: {
+        ...fields,
+        companyId,
+        truckId: dto.truckId,
+        date: dto.date,
+        createdById: userId,
+      },
+      update: { ...fields, updatedById: userId },
+    });
+  }
+
+  async markSent(userId: string, id: string, dto: MarkDayPlanSentDto) {
+    const plan = await this.prisma.dayPlan.findUnique({
+      where: { id },
+      select: { truckId: true, alarmId: true },
+    });
+    if (!plan) throw new NotFoundException('errors.notFound');
+    const { companyId, driverId } = await this.truckFor(
+      userId,
+      plan.truckId,
+      true,
+    );
+
+    // The plan's wake-up is replaced, whoever made the previous one (it
+    // belongs to the plan, which the caller may edit) — so a new driver or
+    // another dispatcher never leaves a second alarm ringing.
+    if (plan.alarmId) {
+      await this.prisma.alarm.deleteMany({
+        where: { id: plan.alarmId, companyId },
+      });
+    }
+    let alarmId: string | null = null;
+    if (dto.alarmTime && driverId) {
+      const driver = await this.prisma.user.findUnique({
+        where: { id: driverId },
+        select: { timezone: true },
+      });
+      const alarm = await this.prisma.alarm.create({
+        data: {
+          companyId,
+          createdById: userId,
+          targetUserId: driverId,
+          title: dto.alarmTitle?.trim() || 'Plan',
+          note: dto.alarmNote?.trim() || null,
+          // Wall clock of the driver, like the Alarm tab.
+          time: parseAlarmTime(dto.alarmTime, driver?.timezone ?? null),
+        },
+        select: { id: true },
+      });
+      alarmId = alarm.id;
+    }
+
+    return this.prisma.dayPlan.update({
+      where: { id },
+      data: { sentAt: new Date(), sentById: userId, alarmId },
+    });
+  }
+
+  async parkings(userId: string) {
+    const { companyId } = await this.me(userId);
+    return this.prisma.savedParking.findMany({
+      where: { companyId },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async saveParking(userId: string, dto: SaveParkingDto) {
+    const { companyId } = await this.me(userId);
+    const name = dto.name.trim();
+    if (!name) throw new ConflictException('errors.nameRequired');
+    const fields = {
+      address: trimOrNull(dto.address),
+      coords: trimOrNull(dto.coords),
+      guarded: dto.guarded ?? false,
+    };
+    try {
+      // Same name again = update that parking (the list is by name).
+      return await this.prisma.savedParking.upsert({
+        where: { companyId_name: { companyId, name } },
+        create: { ...fields, companyId, name, createdById: userId },
+        update: fields,
+      });
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        throw new ConflictException('errors.duplicate');
+      }
+      throw e;
+    }
+  }
+
+  async removeParking(userId: string, id: string) {
+    const { companyId } = await this.me(userId);
+    const { count } = await this.prisma.savedParking.deleteMany({
+      where: { id, companyId },
+    });
+    if (count === 0) throw new NotFoundException('errors.notFound');
+    return { ok: true };
+  }
+}

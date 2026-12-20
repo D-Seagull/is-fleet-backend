@@ -33,6 +33,8 @@ model Company {
   bugReports         BugReport[]
   driverTransfersIn  DriverTransfer[]
   aiUsage            AiUsage[]
+  dayPlans           DayPlan[]
+  savedParkings      SavedParking[]
   /// Platform billing — set by hand in the admin panel.
   billingStatus      BillingStatus       @default(TRIAL)
   pricePerTruck      Decimal?            @db.Decimal(10, 2)
@@ -59,13 +61,13 @@ model TruckNote {
 }
 
 model User {
-  id               String          @id @default(uuid())
-  firstName        String
-  lastName         String?
-  email            String?         @unique
+  id                String          @id @default(uuid())
+  firstName         String
+  lastName          String?
+  email             String?         @unique
   /// Set once the address owner clicked the confirmation link. Drivers get
   /// sign-in codes by email only while this is set; changing `email` clears it.
-  emailVerifiedAt  DateTime?
+  emailVerifiedAt   DateTime?
   /// ADMIN two-factor: AES-GCM sealed base32 secret, set at setup and active once
   /// totpEnabledAt is set; recovery codes are keyed hashes, each usable once.
   totpSecret        String?
@@ -74,46 +76,46 @@ model User {
   /// The built-in "IS Fleet contact" account: posts service notices into
   /// users' chats, and admins answer as it. Never signs in (no phone, email
   /// or password). Exactly one row has this set.
-  isSystem         Boolean         @default(false)
-  phone            String?         @unique
-  password         String?
-  avatar           String?
-  avatarPublicId   String?
-  role             Role
-  language         Language        @default(EN)
+  isSystem          Boolean         @default(false)
+  phone             String?         @unique
+  password          String?
+  avatar            String?
+  avatarPublicId    String?
+  role              Role
+  language          Language        @default(EN)
   /// UI locale for the web / driver-app rendering. Independent of
   /// `language`, which drives the chat-message auto-translation for this
   /// user. Kept in a smaller enum so the picker only ever shows locales we
   /// actually translate the UI into.
-  uiLocale         UILocale        @default(UK)
-  timezone         String? // IANA tz, e.g. "Europe/Warsaw"
+  uiLocale          UILocale        @default(UK)
+  timezone          String? // IANA tz, e.g. "Europe/Warsaw"
   /// Self-set presence status. Combined with socket presence on read:
   /// no active socket -> displayed as OFFLINE regardless. ONLINE while a
   /// socket is up. BUSY / SLEEP both suppress push notifications.
-  status           UserStatus      @default(ONLINE)
+  status            UserStatus      @default(ONLINE)
   /// When non-null, BUSY/SLEEP auto-expires at this instant — the next
   /// read resolves the user back to ONLINE.
-  statusUntil      DateTime?
+  statusUntil       DateTime?
   /// Last time the user had a live socket (updated on connect + disconnect).
   /// Drives the "away" tier: offline but seen < 7 days → amber, else grey.
-  lastSeenAt       DateTime?
-  isActive         Boolean         @default(true)
+  lastSeenAt        DateTime?
+  isActive          Boolean         @default(true)
   /// Set when the user erased their own account (GDPR / store requirement).
   /// The row survives so trips, messages and manager links keep a valid FK,
   /// but every personal field is scrubbed and sign-in is impossible forever.
   /// Distinct from `isActive: false`, which is a reversible deactivation —
   /// a deleted account must never be reactivated.
-  deletedAt        DateTime?
-  companyId        String
-  createdAt        DateTime        @default(now())
-  managerId        String?
-  teamleadId       String?
-  inviteToken      String?
-  inviteExpiry     DateTime?
-  sentMessages     DirectMessage[] @relation("SentMessages")
-  receivedMessages DirectMessage[] @relation("ReceivedMessages")
-  groupMessages    GroupMessage[]
-  refreshTokens    RefreshToken[]
+  deletedAt         DateTime?
+  companyId         String
+  createdAt         DateTime        @default(now())
+  managerId         String?
+  teamleadId        String?
+  inviteToken       String?
+  inviteExpiry      DateTime?
+  sentMessages      DirectMessage[] @relation("SentMessages")
+  receivedMessages  DirectMessage[] @relation("ReceivedMessages")
+  groupMessages     GroupMessage[]
+  refreshTokens     RefreshToken[]
 
   manager                 User?                    @relation("DriverManager", fields: [managerId], references: [id])
   teamlead                User?                    @relation("ManagerTeamlead", fields: [teamleadId], references: [id])
@@ -223,12 +225,12 @@ model DriverTransfer {
 // one issued) and revoked on logout — which is what makes a stolen session
 // killable, unlike a bare 7-day JWT.
 model RefreshToken {
-  id        String    @id @default(uuid())
-  tokenHash String    @unique
-  userId    String
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime  @default(now())
+  id           String    @id @default(uuid())
+  tokenHash    String    @unique
+  userId       String
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
   /// The token issued when this one was rotated. Lets refresh() tell a lost
   /// response (successor never used → the phone never got it) from a real
   /// reuse of a stolen token (successor already used).
@@ -308,8 +310,64 @@ model Truck {
   currentDriver User?        @relation("CurrentDriver", fields: [currentDriverId], references: [id])
   manager       User?        @relation("TruckManager", fields: [managerId], references: [id])
   trips         Trip[]
+  dayPlans      DayPlan[]
 
   @@index([companyId])
+}
+
+/// The dispatcher's plan for one truck on one day (planner "План на день"):
+/// where the driver parks for the night, when they may start again, when they
+/// should arrive at the next stop. Sent to the driver as a chat message.
+model DayPlan {
+  id             String    @id @default(uuid())
+  companyId      String
+  truckId        String
+  /// The day the plan is for, "YYYY-MM-DD" in the dispatcher's wall clock.
+  date           String
+  parkingName    String?
+  parkingAddress String?
+  parkingCoords  String?
+  parkingGuarded Boolean   @default(false)
+  /// Start again after a rest of this many hours (9 / 11 / 24 / 45).
+  pauseHours     Int?
+  /// Planned arrival "HH:mm" at `arrivalStopId` (a stop of the current trip;
+  /// no FK — stops are recreated when a trip is edited).
+  arrivalTime    String?
+  arrivalStopId  String?
+  ref            String?
+  info           String?
+  /// Wake-up for the driver; the Alarm row made when the plan was sent.
+  alarmAt        DateTime?
+  alarmId        String?
+  sentAt         DateTime?
+  sentById       String?
+  createdById    String
+  updatedById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id])
+  truck   Truck   @relation(fields: [truckId], references: [id], onDelete: Cascade)
+
+  @@unique([truckId, date])
+  @@index([companyId, date])
+}
+
+/// A parking the company's dispatchers use again and again (picked by name
+/// in the day plan instead of typing the coordinates each time).
+model SavedParking {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  address     String?
+  coords      String?
+  guarded     Boolean  @default(false)
+  createdById String
+  createdAt   DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, name])
 }
 
 enum TruckStatus {
@@ -405,9 +463,9 @@ model TripStop {
 
   // Планове вікно завантаження/вивантаження. Зберігаємо як рядки (не DateTime),
   // щоб "8:00" лишалось "8:00" незалежно від часової зони менеджера чи водія.
-  windowDate  String? // "YYYY-MM-DD"
-  windowStart String? // "HH:mm"
-  windowEnd   String? // "HH:mm"
+  windowDate    String? // "YYYY-MM-DD"
+  windowStart   String? // "HH:mm"
+  windowEnd     String? // "HH:mm"
   // Кінцева дата вікна, коли воно йде через ніч (паркінг 18:00 → 06:00 наступного дня).
   // null = той самий день, що windowDate.
   windowEndDate String? // "YYYY-MM-DD"

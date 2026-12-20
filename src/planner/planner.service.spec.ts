@@ -12,6 +12,7 @@ describe('PlannerService.board', () => {
   let prisma: {
     user: Record<string, jest.Mock>;
     truck: Record<string, jest.Mock>;
+    dayPlan: Record<string, jest.Mock>;
     $queryRaw: jest.Mock;
   };
 
@@ -47,6 +48,7 @@ describe('PlannerService.board', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       truck: { findMany: jest.fn().mockResolvedValue([]) },
+      dayPlan: { findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const moduleRef = await Test.createTestingModule({
