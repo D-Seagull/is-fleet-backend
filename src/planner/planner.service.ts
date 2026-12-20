@@ -6,6 +6,7 @@ import { OPEN_TRIP_STATUSES, sortByProgress } from '../trips/trip-order';
 import {
   boardColumn,
   isLate,
+  wasLoaded,
   nextStop,
   wallClock,
   type BoardColumn,
@@ -99,6 +100,13 @@ export class PlannerService {
             managerId: true,
             createdAt: true,
             stops: { select: STOP_SELECT, orderBy: { order: 'asc' } },
+            // The latest phase change: LOADED earlier = heading to unloading.
+            statusEvents: {
+              where: { toStatus: { in: ['LOADED', 'ASSIGNED', 'ACCEPTED'] } },
+              select: { toStatus: true },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+            },
           },
         },
       },
@@ -141,8 +149,13 @@ export class PlannerService {
     return {
       now,
       trucks: rows.map(({ truck, current, queued }) => {
-        const column: BoardColumn = boardColumn(current?.status);
-        const next = current ? nextStop(current.stops, current.status) : null;
+        const loaded = current
+          ? wasLoaded(current.status, current.statusEvents?.[0]?.toStatus)
+          : false;
+        const column: BoardColumn = boardColumn(current?.status, loaded);
+        const next = current
+          ? nextStop(current.stops, current.status, loaded)
+          : null;
         return {
           id: truck.id,
           plate: truck.plate,
@@ -156,6 +169,8 @@ export class PlannerService {
             orderNumber: current.orderNumber,
             // Who writes in the trip chat (the day plan goes there when it's me).
             managerId: current.managerId,
+            /** The load went on in this run (ON_WAY / ON_SITE = to unloading). */
+            loaded,
             nextStop: next,
             late: isLate(next, current.status, now),
           },

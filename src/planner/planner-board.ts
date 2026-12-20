@@ -10,8 +10,9 @@
  *   ASSIGNED / ACCEPTED     → QUEUED    (given, the driver hasn't set off)
  * (The board's own "Запланована" column is not a status: a truck lands there
  * when its day plan went out or a dispatcher put it there — `scheduled`.)
- * ON_SITE only follows ON_WAY before loading (there is no "at unloading"
- * status), so it always means the loading place.
+ * After loading a driver may set ON_WAY / ON_SITE again (on the road to /
+ * at the unloading place): `loaded` (the trip was LOADED and not sent back
+ * to ASSIGNED / ACCEPTED since) keeps such a truck in UNLOADING.
  */
 export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING' | 'QUEUED';
 
@@ -22,11 +23,14 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   'QUEUED',
 ];
 
-export function boardColumn(status: string | null | undefined): BoardColumn {
+export function boardColumn(
+  status: string | null | undefined,
+  loaded = false,
+): BoardColumn {
   switch (status) {
     case 'ON_WAY':
     case 'ON_SITE':
-      return 'LOADING';
+      return loaded ? 'UNLOADING' : 'LOADING';
     case 'LOADED':
       return 'UNLOADING';
     case 'ASSIGNED':
@@ -53,15 +57,17 @@ export interface BoardStop {
 /**
  * The stop the truck is working towards: the first loading place until the
  * load is on (status LOADED), then the first unloading place. Falls back to
- * the first / last stop when the trip has no stop of that type.
+ * the first / last stop when the trip has no stop of that type. `loaded`:
+ * the load went on earlier (status back to ON_WAY / ON_SITE since).
  */
 export function nextStop<T extends BoardStop>(
   stops: T[],
   status: string,
+  loaded = false,
 ): T | null {
   if (stops.length === 0) return null;
   const sorted = [...stops].sort((a, b) => a.order - b.order);
-  if (status === 'LOADED') {
+  if (status === 'LOADED' || loaded) {
     return (
       sorted.find((s) => s.type === 'UNLOADING') ?? sorted[sorted.length - 1]
     );
@@ -117,4 +123,16 @@ export function isLate(
   const endDate =
     stop.windowEnd && stop.windowEndDate ? stop.windowEndDate : stop.windowDate;
   return nowWallClock > `${endDate} ${until}`;
+}
+
+/**
+ * Was the load on at some point in this run of the trip? The latest of its
+ * LOADED / ASSIGNED / ACCEPTED events decides: a trip sent back to "not set
+ * off" starts over.
+ */
+export function wasLoaded(
+  status: string,
+  lastPhaseEvent: string | null | undefined,
+): boolean {
+  return status === 'LOADED' || lastPhaseEvent === 'LOADED';
 }

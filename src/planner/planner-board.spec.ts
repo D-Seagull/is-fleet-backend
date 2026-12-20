@@ -3,6 +3,7 @@ import {
   isLate,
   nextStop,
   wallClock,
+  wasLoaded,
   type BoardStop,
 } from './planner-board';
 
@@ -132,5 +133,40 @@ describe('planner board', () => {
       ).toBe(false);
       expect(isLate(null, 'ON_WAY', '2030-01-01 00:00')).toBe(false);
     });
+  });
+
+  it('keeps a loaded truck heading to / at unloading in UNLOADING', () => {
+    expect(boardColumn('ON_WAY', true)).toBe('UNLOADING');
+    expect(boardColumn('ON_SITE', true)).toBe('UNLOADING');
+    expect(boardColumn('ON_WAY')).toBe('LOADING');
+    expect(wasLoaded('ON_WAY', 'LOADED')).toBe(true);
+    expect(wasLoaded('ON_WAY', 'ACCEPTED')).toBe(false);
+    expect(wasLoaded('LOADED', null)).toBe(true);
+    const stops = [
+      {
+        id: 'l',
+        type: 'LOADING',
+        order: 0,
+        name: null,
+        address: null,
+        coords: null,
+        windowDate: null,
+        windowStart: null,
+        windowEnd: null,
+      },
+      {
+        id: 'u',
+        type: 'UNLOADING',
+        order: 1,
+        name: null,
+        address: null,
+        coords: null,
+        windowDate: null,
+        windowStart: null,
+        windowEnd: null,
+      },
+    ];
+    expect(nextStop(stops, 'ON_WAY', true)?.id).toBe('u');
+    expect(nextStop(stops, 'ON_WAY')?.id).toBe('l');
   });
 });
