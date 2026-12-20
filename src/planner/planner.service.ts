@@ -129,6 +129,7 @@ export class PlannerService {
       select: {
         id: true,
         plate: true,
+        status: true,
         manager: { select: { id: true, firstName: true, lastName: true } },
         currentDriver: {
           select: {
@@ -210,6 +211,8 @@ export class PlannerService {
         return {
           id: truck.id,
           plate: truck.plate,
+          /** Marked as under repair (Truck.status, independent of trips). */
+          repair: truck.status === 'REPAIR',
           column,
           manager: truck.manager,
           driver: truck.currentDriver,

@@ -5,22 +5,21 @@
  * A truck sits in ONE column, decided by its current trip (the one
  * `sortByProgress` puts first):
  *   no open trip            → FREE
+ *   ASSIGNED / ACCEPTED     → LOADING   (given, the driver hasn't set off yet)
  *   ON_WAY / ON_SITE        → LOADING   (heading to or at the loading place)
  *   LOADED                  → UNLOADING (carrying the load)
- *   ASSIGNED / ACCEPTED     → QUEUED    (given, the driver hasn't set off)
  * (The board's own "Запланована" column is not a status: a truck lands there
  * when its day plan went out or a dispatcher put it there — `scheduled`.)
  * After loading a driver may set ON_WAY / ON_SITE again (on the road to /
  * at the unloading place): `loaded` (the trip was LOADED and not sent back
  * to ASSIGNED / ACCEPTED since) keeps such a truck in UNLOADING.
  */
-export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING' | 'QUEUED';
+export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING';
 
 export const BOARD_COLUMNS: BoardColumn[] = [
   'FREE',
   'LOADING',
   'UNLOADING',
-  'QUEUED',
 ];
 
 export function boardColumn(
@@ -35,7 +34,7 @@ export function boardColumn(
       return 'UNLOADING';
     case 'ASSIGNED':
     case 'ACCEPTED':
-      return 'QUEUED';
+      return 'LOADING';
     default:
       return 'FREE';
   }

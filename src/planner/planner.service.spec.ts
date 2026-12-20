@@ -257,4 +257,30 @@ describe('PlannerService.board', () => {
       },
     ]);
   });
+
+  it('marks a truck in repair on the board', async () => {
+    prisma.truck.findMany.mockResolvedValue([
+      {
+        id: 'r',
+        plate: 'R',
+        status: 'REPAIR',
+        manager: null,
+        currentDriver: null,
+        trips: [],
+      },
+      {
+        id: 'a',
+        plate: 'A',
+        status: 'AVAILABLE',
+        manager: null,
+        currentDriver: null,
+        trips: [],
+      },
+    ]);
+    const res = await service.board('me', 'my');
+    expect(res.trucks.map((t) => [t.id, t.repair])).toEqual([
+      ['r', true],
+      ['a', false],
+    ]);
+  });
 });

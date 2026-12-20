@@ -712,6 +712,9 @@ model TripFinance {
   loadedKm    Int?
   emptyKm     Int?
   tolls       Decimal? @db.Decimal(12, 2)
+  /// What the client pays (subcontracted trips: freightRate goes to the
+  /// carrier). Margin = salePrice − freightRate, same currency.
+  salePrice   Decimal? @db.Decimal(12, 2)
   updatedById String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
