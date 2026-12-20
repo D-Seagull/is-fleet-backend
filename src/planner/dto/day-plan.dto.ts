@@ -140,3 +140,19 @@ export class SaveParkingDto {
   @IsBoolean()
   guarded?: boolean;
 }
+
+/** Drag a truck into / out of the board's "Запланована" column. */
+export class SetScheduledDto {
+  @ApiProperty()
+  @IsUUID()
+  truckId: string;
+
+  /** The board's today ("YYYY-MM-DD", the dispatcher's wall clock). */
+  @ApiProperty({ example: '2026-12-20' })
+  @Matches(DATE)
+  date: string;
+
+  @ApiProperty()
+  @IsBoolean()
+  scheduled: boolean;
+}

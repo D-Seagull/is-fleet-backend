@@ -341,6 +341,9 @@ model DayPlan {
   alarmId        String?
   sentAt         DateTime?
   sentById       String?
+  /// The board's "Запланована" column: null = follow the plan (sent → in),
+  /// true / false = a dispatcher dragged the truck in / out by hand.
+  scheduled      Boolean?
   createdById    String
   updatedById    String?
   createdAt      DateTime  @default(now())

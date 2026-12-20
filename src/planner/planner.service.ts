@@ -117,11 +117,11 @@ export class PlannerService {
       .filter((r) => r.current)
       .map((r) => r.current.id);
 
-    const [lastDelivery, tripMsgs, dmMsgs, planned] = await Promise.all([
+    const [lastDelivery, tripMsgs, dmMsgs, plans] = await Promise.all([
       this.lastDeliveryByTruck(freeTruckIds),
       this.lastTripMessages(userId, currentTripIds),
       this.lastDirectMessages(userId, idleDriverIds),
-      this.sentPlans(me.companyId, now.slice(0, 10)),
+      this.planState(me.companyId, now.slice(0, 10)),
     ]);
     const names = await this.senderNames([
       ...[...tripMsgs.values(), ...dmMsgs.values()].map((m) => m.senderId),
@@ -161,7 +161,9 @@ export class PlannerService {
           },
           queued,
           /** Today's day plan already went to the driver. */
-          planSent: planned.has(truck.id),
+          planSent: plans.sentToday.has(truck.id),
+          /** In the "Запланована" column: has its instructions, needs no attention. */
+          scheduled: plans.scheduled.has(truck.id),
           lastDelivery: current ? null : (lastDelivery.get(truck.id) ?? null),
           lastMessage: current
             ? toMessage(tripMsgs.get(current.id))
@@ -173,13 +175,25 @@ export class PlannerService {
     };
   }
 
-  /** Trucks whose day plan for `date` was sent. */
-  private async sentPlans(companyId: string, date: string) {
+  /**
+   * Day plans from `today` on: which trucks got today's plan, and which sit
+   * in "Запланована" — a sent plan puts a truck there unless a dispatcher
+   * dragged it out (scheduled = false); dragging in sets scheduled = true.
+   */
+  private async planState(companyId: string, today: string) {
     const rows = await this.prisma.dayPlan.findMany({
-      where: { companyId, date, sentAt: { not: null } },
-      select: { truckId: true },
+      where: { companyId, date: { gte: today } },
+      select: { truckId: true, date: true, sentAt: true, scheduled: true },
     });
-    return new Set(rows.map((r) => r.truckId));
+    const sentToday = new Set<string>();
+    const scheduled = new Set<string>();
+    for (const r of rows) {
+      if (r.date === today && r.sentAt) sentToday.add(r.truckId);
+      if (r.scheduled === true || (r.scheduled === null && r.sentAt)) {
+        scheduled.add(r.truckId);
+      }
+    }
+    return { sentToday, scheduled };
   }
 
   /**

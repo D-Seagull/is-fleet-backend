@@ -7,17 +7,19 @@
  *   no open trip            → FREE
  *   ON_WAY / ON_SITE        → LOADING   (heading to or at the loading place)
  *   LOADED                  → UNLOADING (carrying the load)
- *   ASSIGNED / ACCEPTED     → PLANNED   (given, the driver hasn't set off)
+ *   ASSIGNED / ACCEPTED     → QUEUED    (given, the driver hasn't set off)
+ * (The board's own "Запланована" column is not a status: a truck lands there
+ * when its day plan went out or a dispatcher put it there — `scheduled`.)
  * ON_SITE only follows ON_WAY before loading (there is no "at unloading"
  * status), so it always means the loading place.
  */
-export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING' | 'PLANNED';
+export type BoardColumn = 'FREE' | 'LOADING' | 'UNLOADING' | 'QUEUED';
 
 export const BOARD_COLUMNS: BoardColumn[] = [
   'FREE',
   'LOADING',
   'UNLOADING',
-  'PLANNED',
+  'QUEUED',
 ];
 
 export function boardColumn(status: string | null | undefined): BoardColumn {
@@ -29,7 +31,7 @@ export function boardColumn(status: string | null | undefined): BoardColumn {
       return 'UNLOADING';
     case 'ASSIGNED':
     case 'ACCEPTED':
-      return 'PLANNED';
+      return 'QUEUED';
     default:
       return 'FREE';
   }

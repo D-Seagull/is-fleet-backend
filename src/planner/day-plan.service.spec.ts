@@ -30,6 +30,7 @@ describe('DayPlanService', () => {
         findUnique: jest.fn(),
         upsert: jest.fn().mockResolvedValue({ id: 'p' }),
         update: jest.fn().mockResolvedValue({ id: 'p' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       savedParking: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -161,5 +162,31 @@ describe('DayPlanService', () => {
     await expect(service.removeParking('me', 'x')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('puts a truck in "Запланована" by hand and takes it out of every plan from today on', async () => {
+    asRole('TEAMLEAD');
+    await service.setScheduled('me', 't', '2026-12-20', true);
+    const up = prisma.dayPlan.upsert.mock.calls[0][0];
+    expect(up.where).toEqual({
+      truckId_date: { truckId: 't', date: '2026-12-20' },
+    });
+    expect(up.create).toMatchObject({
+      scheduled: true,
+      companyId: 'co',
+      createdById: 'me',
+    });
+    await service.setScheduled('me', 't', '2026-12-20', false);
+    expect(prisma.dayPlan.updateMany.mock.calls[0][0]).toEqual({
+      where: { truckId: 't', date: { gte: '2026-12-20' } },
+      data: { scheduled: false, updatedById: 'me' },
+    });
+  });
+
+  it("a manager can't schedule another manager's truck", async () => {
+    asRole('MANAGER');
+    await expect(
+      service.setScheduled('me', 't', '2026-12-20', true),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

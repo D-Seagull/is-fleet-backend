@@ -24,6 +24,7 @@ import {
   MarkDayPlanSentDto,
   SaveDayPlanDto,
   SaveParkingDto,
+  SetScheduledDto,
 } from './dto/day-plan.dto';
 
 @ApiTags('planner')
@@ -66,6 +67,18 @@ export class PlannerController {
     @Body() dto: MarkDayPlanSentDto,
   ) {
     return this.dayPlans.markSent(userId, id, dto);
+  }
+
+  /** Drag a truck into / out of the "Запланована" column. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('scheduled')
+  setScheduled(@GetUser('id') userId: string, @Body() dto: SetScheduledDto) {
+    return this.dayPlans.setScheduled(
+      userId,
+      dto.truckId,
+      dto.date,
+      dto.scheduled,
+    );
   }
 
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')

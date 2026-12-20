@@ -106,6 +106,39 @@ describe('PlannerService.board', () => {
     expect(busy.queued).toBe(1);
   });
 
+  it('puts a truck in "Запланована" by its sent plan or a hand mark, and out when dragged out', async () => {
+    const truck = (id: string) => ({
+      id,
+      plate: id,
+      manager: null,
+      currentDriver: driver(`d-${id}`),
+      trips: [],
+    });
+    prisma.truck.findMany.mockResolvedValue(
+      ['sent', 'pinned', 'out', 'draft', 'none'].map(truck),
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    prisma.dayPlan.findMany.mockResolvedValue([
+      { truckId: 'sent', date: today, sentAt: new Date(), scheduled: null },
+      { truckId: 'pinned', date: today, sentAt: null, scheduled: true },
+      { truckId: 'out', date: today, sentAt: new Date(), scheduled: false },
+      { truckId: 'draft', date: today, sentAt: null, scheduled: null },
+    ]);
+    const res = await service.board('me', 'my');
+    const by = Object.fromEntries(res.trucks.map((t) => [t.id, t.scheduled]));
+    expect(by).toEqual({
+      sent: true,
+      pinned: true,
+      out: false,
+      draft: false,
+      none: false,
+    });
+    expect(prisma.dayPlan.findMany.mock.calls[0][0].where).toMatchObject({
+      companyId: 'co',
+      date: { gte: expect.any(String) },
+    });
+  });
+
   it('reads trip messages only from sessions the caller manages', async () => {
     prisma.truck.findMany.mockResolvedValue([
       {

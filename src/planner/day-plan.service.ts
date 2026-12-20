@@ -135,8 +135,43 @@ export class DayPlanService {
 
     return this.prisma.dayPlan.update({
       where: { id },
-      data: { sentAt: new Date(), sentById: userId, alarmId },
+      // A sent plan puts the truck in "Запланована" again, even if it was
+      // dragged out earlier (scheduled back to "follow the plan").
+      data: { sentAt: new Date(), sentById: userId, alarmId, scheduled: null },
     });
+  }
+
+  /**
+   * Put a truck in the board's "Запланована" column by hand, or take it out.
+   * In: today's plan is marked (made empty if there is none). Out: every
+   * plan from today on is marked out, so a sent one stops holding it there.
+   */
+  async setScheduled(
+    userId: string,
+    truckId: string,
+    today: string,
+    scheduled: boolean,
+  ) {
+    const { companyId } = await this.truckFor(userId, truckId, true);
+    if (scheduled) {
+      await this.prisma.dayPlan.upsert({
+        where: { truckId_date: { truckId, date: today } },
+        create: {
+          companyId,
+          truckId,
+          date: today,
+          scheduled: true,
+          createdById: userId,
+        },
+        update: { scheduled: true, updatedById: userId },
+      });
+    } else {
+      await this.prisma.dayPlan.updateMany({
+        where: { truckId, date: { gte: today } },
+        data: { scheduled: false, updatedById: userId },
+      });
+    }
+    return { ok: true, scheduled };
   }
 
   async parkings(userId: string) {

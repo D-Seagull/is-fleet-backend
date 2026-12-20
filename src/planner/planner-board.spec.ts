@@ -31,9 +31,9 @@ describe('planner board', () => {
       expect(boardColumn('DELIVERED')).toBe('FREE');
     });
 
-    it('puts a trip the driver has not set off on in PLANNED', () => {
-      expect(boardColumn('ASSIGNED')).toBe('PLANNED');
-      expect(boardColumn('ACCEPTED')).toBe('PLANNED');
+    it('puts a trip the driver has not set off on in QUEUED', () => {
+      expect(boardColumn('ASSIGNED')).toBe('QUEUED');
+      expect(boardColumn('ACCEPTED')).toBe('QUEUED');
     });
 
     it('puts on-the-way and on-site in LOADING, loaded in UNLOADING', () => {
