@@ -12,6 +12,38 @@ export const normalizePersonName = (
     .toLocaleLowerCase();
 
 /**
+ * `assertNameFree` for an edit: only a real rename is checked. Clients resend
+ * the whole profile form, so someone who already shares a name with a colleague
+ * must still be able to change their phone or language.
+ */
+export async function assertRenameFree(
+  prisma: Pick<PrismaService, 'user'>,
+  current: {
+    id: string;
+    companyId: string;
+    firstName: string | null;
+    lastName: string | null;
+  },
+  dto: { firstName?: string; lastName?: string | null },
+) {
+  const firstName = dto.firstName ?? current.firstName;
+  const lastName = dto.lastName !== undefined ? dto.lastName : current.lastName;
+  if (
+    normalizePersonName(firstName, lastName) ===
+    normalizePersonName(current.firstName, current.lastName)
+  ) {
+    return;
+  }
+  await assertNameFree(
+    prisma,
+    current.companyId,
+    firstName,
+    lastName,
+    current.id,
+  );
+}
+
+/**
  * One first + last name per company, across every role — a second
  * "Іван Петренко" is refused, whether the first one is a driver or a manager.
  * Deactivated users count (the answer says so, so the creator can activate

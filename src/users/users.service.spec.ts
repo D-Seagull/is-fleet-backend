@@ -512,6 +512,27 @@ describe('UsersService', () => {
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
+    // Clients resend the whole form: an old namesake must not block a new phone.
+    it('an unchanged name never blocks a phone change, even with a namesake', async () => {
+      const me = userRow({ firstName: 'Ivan', lastName: 'Petrenko' });
+      const dto = {
+        firstName: 'Ivan',
+        lastName: 'Petrenko',
+        phone: '+48500111222',
+      };
+      prisma.user.findMany.mockResolvedValue([ivan()]);
+
+      prisma.user.findUnique = jest.fn().mockResolvedValue(me);
+      await service.updateMe('u1', { ...dto });
+      expect(prisma.user.update.mock.calls[0][0].data.phone).toBe(dto.phone);
+
+      prisma.user.update.mockClear();
+      prisma.user.findFirst.mockResolvedValue(me);
+      prisma.user.findUnique = jest.fn().mockResolvedValue(null);
+      await service.updateDriver('u1', 'c1', { ...dto }, as('MANAGER', 'm1'));
+      expect(prisma.user.update.mock.calls[0][0].data.phone).toBe(dto.phone);
+    });
+
     it('updateMe refuses a rename onto a colleague', async () => {
       prisma.user.findUnique = jest.fn().mockResolvedValue({
         companyId: 'c1',
