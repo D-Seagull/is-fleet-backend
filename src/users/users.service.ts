@@ -19,7 +19,7 @@ import { MessagesGateway } from 'src/messages/messages.gateway';
 import { PushService } from 'src/push/push.service';
 import { DriverTransfersService } from 'src/driver-transfers/driver-transfers.service';
 import { fullName } from 'src/common/utils/full-name';
-import { assertNameFree } from 'src/common/utils/name-unique';
+import { assertNameFree, assertRenameFree } from 'src/common/utils/name-unique';
 import {
   assertTruckInCompany,
   assertUserInCompany,
@@ -288,13 +288,7 @@ export class UsersService {
     this.assertCanManage(requester, user);
 
     if (dto.firstName !== undefined || dto.lastName !== undefined) {
-      await assertNameFree(
-        this.prisma,
-        user.companyId,
-        dto.firstName ?? user.firstName,
-        dto.lastName !== undefined ? dto.lastName : user.lastName,
-        id,
-      );
+      await assertRenameFree(this.prisma, user, dto);
     }
 
     // Same phone rules as driver creation; stored in canonical form. A number
@@ -515,17 +509,9 @@ export class UsersService {
     if (dto.firstName !== undefined || dto.lastName !== undefined) {
       const me = await this.prisma.user.findUnique({
         where: { id: userId },
-        select: { companyId: true, firstName: true, lastName: true },
+        select: { id: true, companyId: true, firstName: true, lastName: true },
       });
-      if (me) {
-        await assertNameFree(
-          this.prisma,
-          me.companyId,
-          dto.firstName ?? me.firstName,
-          dto.lastName !== undefined ? dto.lastName : me.lastName,
-          userId,
-        );
-      }
+      if (me) await assertRenameFree(this.prisma, me, dto);
     }
 
     const statusPatch: {
