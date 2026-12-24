@@ -8,6 +8,10 @@ import sharp from 'sharp';
 
 const BUCKET = 'is-fleet';
 
+// Pauses before re-asking storage to sign a URL. A chat signs every file it
+// lists, so one brief storage hiccup would otherwise fail the whole list.
+const SIGN_RETRY_DELAYS_MS = [150, 400];
+
 // Display images (avatars, group pictures, company logos) are shown at a few
 // dozen pixels, yet phones upload multi-megabyte camera shots. Every list and
 // chat would pull those full-size, which stalls on mobile data (avatars
@@ -390,35 +394,49 @@ export class SupabaseStorageService {
     }
 
     const options = download ? { download } : undefined;
-    const { data, error } = await this.client.storage
-      .from(BUCKET)
-      .createSignedUrl(storagePath, expiresIn, options);
+    for (let attempt = 0; ; attempt++) {
+      const { data, error } = await this.client.storage
+        .from(BUCKET)
+        .createSignedUrl(storagePath, expiresIn, options);
 
-    if (data?.signedUrl) {
-      if (cacheable) {
-        // Plain size cap: dropping the oldest entry only costs a re-sign.
-        if (this.signCache.size >= SIGN_CACHE_MAX) {
-          const oldest = this.signCache.keys().next().value;
-          if (oldest !== undefined) this.signCache.delete(oldest);
+      if (data?.signedUrl) {
+        if (cacheable) {
+          // Plain size cap: dropping the oldest entry only costs a re-sign.
+          if (this.signCache.size >= SIGN_CACHE_MAX) {
+            const oldest = this.signCache.keys().next().value;
+            if (oldest !== undefined) this.signCache.delete(oldest);
+          }
+          this.signCache.set(storagePath, {
+            url: data.signedUrl,
+            expiresAt: Date.now() + expiresIn * 1000,
+          });
         }
-        this.signCache.set(storagePath, {
-          url: data.signedUrl,
-          expiresAt: Date.now() + expiresIn * 1000,
-        });
+        return { url: data.signedUrl };
       }
-      return { url: data.signedUrl };
+
+      // Supabase reports an absent object as "Object not found", sometimes with
+      // a 404 status attached. Match on either — the message wording is not a
+      // contract, so a status check alone would be as fragile as a string one.
+      const statusCode = (error as { statusCode?: string | number } | null)
+        ?.statusCode;
+      const missing =
+        Number(statusCode) === 404 || /not\s*found/i.test(error?.message ?? '');
+      if (missing) return { missing: true };
+
+      const delay = SIGN_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined) {
+        // Storage's own message can be empty of meaning ("<none>"), so the
+        // status and error name go along for the Sentry report.
+        const { name, status: http } = (error ?? {}) as {
+          name?: string;
+          status?: number;
+        };
+        throw new Error(
+          `Cannot create signed URL: ${error?.message} (${name ?? 'no error'}, HTTP ${http ?? '-'}, code ${statusCode ?? '-'})`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
-
-    // Supabase reports an absent object as "Object not found", sometimes with
-    // a 404 status attached. Match on either — the message wording is not a
-    // contract, so a status check alone would be as fragile as a string one.
-    const status = Number(
-      (error as { statusCode?: string | number } | null)?.statusCode,
-    );
-    const missing = status === 404 || /not\s*found/i.test(error?.message ?? '');
-    if (missing) return { missing: true };
-
-    throw new Error(`Cannot create signed URL: ${error?.message}`);
   }
 
   /**
