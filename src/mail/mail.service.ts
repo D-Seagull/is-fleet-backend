@@ -140,6 +140,7 @@ export class MailService {
     name: string,
     companyName: string,
     inviteLink: string,
+    trialDays: number,
   ) {
     await this.send({
       to,
@@ -150,6 +151,8 @@ export class MailService {
         <p>Open this link to set your password and sign in. It is valid for 7 days:</p>
         <p><a href="${inviteLink}">${inviteLink}</a></p>
         <p>Once you're in, you can add your trucks, managers and drivers.</p>
+        <p>Your free trial runs for ${trialDays} days from today. After that the workspace becomes
+        read-only until we agree on a plan; nothing is deleted.</p>
         <p>If you didn't ask for this, just ignore this email.</p>
       `,
     });

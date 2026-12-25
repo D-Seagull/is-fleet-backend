@@ -9,6 +9,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { MailService } from 'src/mail/mail.service';
 import { TrialSignupDto } from './dto/trial-signup.dto';
 import { DemoRequestDto } from './dto/demo-request.dto';
+import { TRIAL_DAYS } from './trial.constants';
 
 /** How long the self-serve invite link stays valid — same as an admin-created company. */
 const INVITE_DAYS = 7;
@@ -19,7 +20,8 @@ const INVITE_DAYS = 7;
  * "Start free trial" reuses the admin flow without the admin: it creates the company with an
  * invite token and mails the register link to the address given. Clicking that link is what
  * proves the address, and the first person to register through it becomes the TEAMLEAD — exactly
- * as when an admin creates the company. There is no time limit on these companies yet.
+ * as when an admin creates the company. The trial runs TRIAL_DAYS from here; TrialExpiryService
+ * ends it.
  */
 @Injectable()
 export class SignupService {
@@ -55,8 +57,17 @@ export class SignupService {
     const inviteExpiry = new Date();
     inviteExpiry.setDate(inviteExpiry.getDate() + INVITE_DAYS);
 
+    const pilotEndsAt = new Date();
+    pilotEndsAt.setDate(pilotEndsAt.getDate() + TRIAL_DAYS);
+
     const company = await this.prisma.company.create({
-      data: { name: dto.companyName, inviteToken, inviteExpiry },
+      data: {
+        name: dto.companyName,
+        inviteToken,
+        inviteExpiry,
+        billingStatus: 'TRIAL',
+        pilotEndsAt,
+      },
     });
 
     const inviteLink = `${process.env.FRONTEND_URL}/register?token=${inviteToken}`;
@@ -66,6 +77,7 @@ export class SignupService {
         dto.name,
         dto.companyName,
         inviteLink,
+        TRIAL_DAYS,
       );
     } catch {
       // Without the mail nobody can ever claim the company — roll it back so the

@@ -69,7 +69,11 @@ describe('SignupService', () => {
         'Anna',
         'Acme Haulage',
         `https://app.isfleet.eu/register?token=${data.inviteToken}`,
+        30,
       );
+      const days = (data.pilotEndsAt.getTime() - Date.now()) / 86_400_000;
+      expect(data.billingStatus).toBe('TRIAL');
+      expect(Math.round(days)).toBe(30);
       expect(mail.sendSalesNotification).toHaveBeenCalled();
     });
 
