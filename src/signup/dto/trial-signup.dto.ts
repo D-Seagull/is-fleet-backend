@@ -37,6 +37,12 @@ export class TrialSignupDto {
   @MaxLength(20)
   trucks?: string;
 
+  /** Language of the landing page the form was on; unknown → English mail. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  lang?: string;
+
   /** Honeypot — hidden on the form, so only bots fill it in. */
   @IsOptional()
   @IsString()

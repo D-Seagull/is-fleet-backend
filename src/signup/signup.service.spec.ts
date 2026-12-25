@@ -17,6 +17,17 @@ describe('SignupService', () => {
     name: 'Anna',
     email: 'anna@acme.eu',
   };
+  /** A trial started on the landing page that nobody has signed up to yet. */
+  const unclaimed = ({ users = 0, ...over }: Record<string, unknown> = {}) => ({
+    id: 'c0',
+    inviteToken: 'old-token',
+    inviteExpiry: new Date('2027-01-01'),
+    pilotEndsAt: new Date('2027-01-24'),
+    billingStatus: 'TRIAL',
+    isActive: true,
+    _count: { users },
+    ...over,
+  });
   const demo = {
     name: 'Anna',
     company: 'Acme Haulage',
@@ -35,6 +46,10 @@ describe('SignupService', () => {
         create: jest
           .fn()
           .mockImplementation(({ data }) => ({ id: 'c1', ...data })),
+        update: jest.fn().mockImplementation(({ where }) => ({
+          id: where.id,
+          name: 'Acme Haulage',
+        })),
         delete: jest.fn(),
       },
     };
@@ -64,12 +79,17 @@ describe('SignupService', () => {
       expect(data.name).toBe('Acme Haulage');
       expect(data.inviteToken).toEqual(expect.any(String));
       expect(data.inviteExpiry.getTime()).toBeGreaterThan(Date.now());
-      expect(mail.sendTrialInvite).toHaveBeenCalledWith(
-        'anna@acme.eu',
-        'Anna',
-        'Acme Haulage',
-        `https://app.isfleet.eu/register?token=${data.inviteToken}`,
-      );
+      expect(mail.sendTrialInvite).toHaveBeenCalledWith({
+        to: 'anna@acme.eu',
+        name: 'Anna',
+        companyName: 'Acme Haulage',
+        inviteLink: `https://app.isfleet.eu/register?token=${data.inviteToken}`,
+        trialDays: 30,
+        locale: 'en',
+      });
+      const days = (data.pilotEndsAt.getTime() - Date.now()) / 86_400_000;
+      expect(data.billingStatus).toBe('TRIAL');
+      expect(Math.round(days)).toBe(30);
       expect(mail.sendSalesNotification).toHaveBeenCalled();
     });
 
@@ -88,15 +108,74 @@ describe('SignupService', () => {
       expect(mail.sendTrialExistingAccount).toHaveBeenCalledWith(
         'anna@acme.eu',
         'https://app.isfleet.eu/login',
+        'en',
       );
     });
 
     it('rejects a company name that is already taken', async () => {
-      prisma.company.findFirst.mockResolvedValue({ id: 'c0' });
+      prisma.company.findFirst.mockResolvedValue(unclaimed({ users: 1 }));
       await expect(service.startTrial(trial)).rejects.toBeInstanceOf(
         ConflictException,
       );
       expect(prisma.company.create).not.toHaveBeenCalled();
+      expect(prisma.company.update).not.toHaveBeenCalled();
+    });
+
+    it('never hands out a link to a company the admin created or switched off', async () => {
+      for (const other of [
+        { pilotEndsAt: null },
+        { isActive: false },
+        { billingStatus: 'PILOT' },
+      ]) {
+        prisma.company.findFirst.mockResolvedValue(unclaimed(other));
+        await expect(service.startTrial(trial)).rejects.toBeInstanceOf(
+          ConflictException,
+        );
+      }
+      expect(mail.sendTrialInvite).not.toHaveBeenCalled();
+    });
+
+    it('sends a fresh link when the trial was started but nobody signed up', async () => {
+      prisma.company.findFirst.mockResolvedValue(unclaimed());
+      await expect(
+        service.startTrial({ ...trial, email: 'right@acme.eu' }),
+      ).resolves.toEqual({ ok: true });
+
+      expect(prisma.company.create).not.toHaveBeenCalled();
+      const { where, data } = prisma.company.update.mock.calls[0][0];
+      expect(where).toEqual({ id: 'c0' });
+      expect(data.inviteToken).not.toBe('old-token');
+      expect(mail.sendTrialInvite.mock.calls[0][0]).toMatchObject({
+        to: 'right@acme.eu',
+        inviteLink: `https://app.isfleet.eu/register?token=${data.inviteToken}`,
+      });
+    });
+
+    it('gives the old link back when the fresh one could not be mailed', async () => {
+      const company = unclaimed();
+      prisma.company.findFirst.mockResolvedValue(company);
+      mail.sendTrialInvite.mockRejectedValue(new Error('resend down'));
+      await expect(service.startTrial(trial)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      expect(prisma.company.delete).not.toHaveBeenCalled();
+      expect(prisma.company.update).toHaveBeenLastCalledWith({
+        where: { id: 'c0' },
+        data: {
+          inviteToken: 'old-token',
+          inviteExpiry: company.inviteExpiry,
+          pilotEndsAt: company.pilotEndsAt,
+        },
+      });
+    });
+
+    it('mails in the language of the page, English when it is unknown', async () => {
+      await service.startTrial({ ...trial, lang: 'uk' });
+      await service.startTrial({ ...trial, lang: 'xx' });
+      expect(mail.sendTrialInvite.mock.calls.map(([o]) => o.locale)).toEqual([
+        'uk',
+        'en',
+      ]);
     });
 
     it('rolls the company back when the invite mail fails', async () => {
@@ -127,6 +206,7 @@ describe('SignupService', () => {
       expect(mail.sendDemoConfirmation).toHaveBeenCalledWith(
         'anna@acme.eu',
         'Anna',
+        'en',
       );
     });
 

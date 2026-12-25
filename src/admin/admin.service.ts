@@ -382,13 +382,15 @@ export class AdminService {
   async reactivateCompany(id: string) {
     const prev = await this.prisma.company.findUnique({
       where: { id },
-      select: { billingStatus: true },
+      select: { billingStatus: true, pilotEndsAt: true },
     });
     const company = await this.prisma.company.update({
       where: { id },
-      // Back from DEACTIVATED: neutral TRIAL until the admin sets the real one.
+      // Back from DEACTIVATED: neutral TRIAL until the admin sets the real one. A past end date
+      // goes too, or TrialExpiryService would lock the company again within the hour.
       data: {
         isActive: true,
+        ...(prev?.pilotEndsAt && prev.pilotEndsAt <= new Date() ? { pilotEndsAt: null } : {}),
         ...(prev?.billingStatus === 'DEACTIVATED' ? { billingStatus: 'TRIAL' } : {}),
       },
     });
