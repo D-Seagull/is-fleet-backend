@@ -25,6 +25,9 @@ model Company {
   directorEmail      String?
   inviteToken        String?             @unique
   inviteExpiry       DateTime?
+  /// Where the invite was mailed: the team lead signs up with this address, no other.
+  /// Null on links sent before it was stored — those still ask for an email.
+  inviteEmail        String?
   isActive           Boolean             @default(true)
   announcements      Announcement[]
   announcementDrafts AnnouncementDraft[]
