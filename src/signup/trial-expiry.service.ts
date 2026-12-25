@@ -35,6 +35,8 @@ export class TrialExpiryService {
       billingStatus: 'TRIAL' as const,
       isActive: true,
       pilotEndsAt: { gte: new Date(now.getTime() - LOOKBACK_MS), lte: now },
+      // Nobody signed up yet: nothing to lock, and the name must stay claimable (SignupService)
+      users: { some: {} },
     };
     const companies = await this.prisma.company.findMany({
       where: ended,

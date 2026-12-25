@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { landingLocale } from 'src/mail/landing-mail-copy';
 import { MailService } from 'src/mail/mail.service';
 import { TrialSignupDto } from './dto/trial-signup.dto';
 import { DemoRequestDto } from './dto/demo-request.dto';
@@ -13,6 +14,12 @@ import { TRIAL_DAYS } from './trial.constants';
 
 /** How long the self-serve invite link stays valid — same as an admin-created company. */
 const INVITE_DAYS = 7;
+
+const daysFromNow = (days: number) => {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date;
+};
 
 /**
  * Self-serve entry points from the public landing page.
@@ -43,56 +50,84 @@ export class SignupService {
       select: { id: true },
     });
     if (user) {
-      await this.mail.sendTrialExistingAccount(dto.email, this.loginUrl());
+      await this.mail.sendTrialExistingAccount(
+        dto.email,
+        this.loginUrl(),
+        landingLocale(dto.lang),
+      );
       return { ok: true };
     }
 
     const taken = await this.prisma.company.findFirst({
       where: { name: { equals: dto.companyName, mode: 'insensitive' } },
-      select: { id: true },
-    });
-    if (taken) throw new ConflictException('errors.companyExists');
-
-    const inviteToken = randomUUID();
-    const inviteExpiry = new Date();
-    inviteExpiry.setDate(inviteExpiry.getDate() + INVITE_DAYS);
-
-    const pilotEndsAt = new Date();
-    pilotEndsAt.setDate(pilotEndsAt.getDate() + TRIAL_DAYS);
-
-    const company = await this.prisma.company.create({
-      data: {
-        name: dto.companyName,
-        inviteToken,
-        inviteExpiry,
-        billingStatus: 'TRIAL',
-        pilotEndsAt,
+      select: {
+        id: true,
+        inviteToken: true,
+        inviteExpiry: true,
+        pilotEndsAt: true,
+        billingStatus: true,
+        isActive: true,
+        _count: { select: { users: true } },
       },
     });
+    // Same name again while nobody has signed up yet — a mistyped address or a lost mail: hand
+    // out a fresh link instead of "already exists". Only for trials started here (they carry an
+    // end date); a company the admin created can't be claimed by guessing its name.
+    const unclaimed =
+      taken &&
+      taken._count.users === 0 &&
+      taken.isActive &&
+      taken.billingStatus === 'TRIAL' &&
+      taken.pilotEndsAt !== null;
+    if (taken && !unclaimed)
+      throw new ConflictException('errors.companyExists');
 
-    const inviteLink = `${process.env.FRONTEND_URL}/register?token=${inviteToken}`;
+    const trial = {
+      inviteToken: randomUUID(),
+      inviteExpiry: daysFromNow(INVITE_DAYS),
+      pilotEndsAt: daysFromNow(TRIAL_DAYS),
+    };
+    const company = taken
+      ? await this.prisma.company.update({
+          where: { id: taken.id },
+          data: trial,
+        })
+      : await this.prisma.company.create({
+          data: { name: dto.companyName, billingStatus: 'TRIAL', ...trial },
+        });
+
     try {
-      await this.mail.sendTrialInvite(
-        dto.email,
-        dto.name,
-        dto.companyName,
-        inviteLink,
-        TRIAL_DAYS,
-      );
+      await this.mail.sendTrialInvite({
+        to: dto.email,
+        name: dto.name,
+        companyName: company.name,
+        inviteLink: `${process.env.FRONTEND_URL}/register?token=${trial.inviteToken}`,
+        trialDays: TRIAL_DAYS,
+        locale: landingLocale(dto.lang),
+      });
     } catch {
-      // Without the mail nobody can ever claim the company — roll it back so the
-      // visitor can simply try again.
-      await this.prisma.company.delete({ where: { id: company.id } });
+      // The new link never left: a new company goes away, an earlier one gets its old link back,
+      // and the visitor can simply try again.
+      if (taken) {
+        const { inviteToken, inviteExpiry, pilotEndsAt } = taken;
+        await this.prisma.company.update({
+          where: { id: taken.id },
+          data: { inviteToken, inviteExpiry, pilotEndsAt },
+        });
+      } else {
+        await this.prisma.company.delete({ where: { id: company.id } });
+      }
       throw new ServiceUnavailableException('errors.mailFailed');
     }
 
     await this.notifySales(
-      'New self-serve trial',
+      taken ? 'Self-serve trial — new link sent' : 'New self-serve trial',
       {
         Company: dto.companyName,
         Name: dto.name,
         Email: dto.email,
         Trucks: dto.trucks,
+        Language: dto.lang,
       },
       dto.email,
     );
@@ -121,7 +156,7 @@ export class SignupService {
 
     // The request already reached us; a failed confirmation must not turn it into an error.
     await this.mail
-      .sendDemoConfirmation(dto.email, dto.name)
+      .sendDemoConfirmation(dto.email, dto.name, landingLocale(dto.lang))
       .catch((e: Error) =>
         this.logger.warn(`Demo confirmation not sent: ${e.message}`),
       );

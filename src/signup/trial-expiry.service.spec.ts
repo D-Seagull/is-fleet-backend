@@ -29,6 +29,7 @@ describe('TrialExpiryService', () => {
       billingStatus: 'TRIAL',
       isActive: true,
       pilotEndsAt: { gte: new Date('2027-01-21T12:00:00Z'), lte: now },
+      users: { some: {} },
     });
   });
 
