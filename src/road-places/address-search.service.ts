@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LatLng } from './geo';
+import { EUROPE, plainCode, readPostcode, type Postcode } from './postcode';
 
 export interface FoundAddress {
   label: string;
@@ -9,7 +10,12 @@ export interface FoundAddress {
 
 interface TomTomAnswer {
   results?: {
-    address?: { freeformAddress?: string; country?: string };
+    address?: {
+      freeformAddress?: string;
+      country?: string;
+      postalCode?: string;
+      extendedPostalCode?: string;
+    };
     position?: { lat: number; lon: number };
   }[];
 }
@@ -23,13 +29,39 @@ export class AddressSearchService {
 
   /** The best matches; none without a key or when TomTom is down. */
   async find(text: string): Promise<FoundAddress[]> {
+    const code = readPostcode(text);
+    return code ? this.byPostcode(code) : this.ask(text, 'limit=5');
+  }
+
+  /** The place a postcode names: one per country that has it. */
+  private byPostcode({ code, country }: Postcode): Promise<FoundAddress[]> {
+    const wanted = plainCode(code);
+    // TomTom knows British, Dutch and Portuguese codes in full only by street,
+    // so the area they start with will do. Elsewhere it must be the same code:
+    // an unknown one comes back as its neighbours.
+    const area = ['GB', 'IE', 'NL', 'PT'].includes(country ?? '');
+    return this.ask(
+      code,
+      country
+        ? `limit=1&countrySet=${country}`
+        : `limit=10&entityTypeSet=PostalCodeArea&countrySet=${EUROPE.join(',')}`,
+      (codes) =>
+        codes.some((c) => c === wanted || (area && wanted.startsWith(c))),
+    );
+  }
+
+  private async ask(
+    text: string,
+    params: string,
+    fits?: (codes: string[]) => boolean,
+  ): Promise<FoundAddress[]> {
     const key = this.config.get<string>('TOMTOM_API_KEY');
     // "/" would end the query, encoded or not.
     const query = encodeURIComponent(text.replace(/[/\\]/g, ' ').trim());
     if (!key || !query) return [];
     try {
       const res = await fetch(
-        `https://api.tomtom.com/search/2/geocode/${query}.json?limit=5&key=${key}`,
+        `https://api.tomtom.com/search/2/geocode/${query}.json?${params}&key=${key}`,
         { signal: AbortSignal.timeout(8000) },
       );
       if (!res.ok) {
@@ -38,18 +70,22 @@ export class AddressSearchService {
         return [];
       }
       const { results = [] } = (await res.json()) as TomTomAnswer;
-      return results.flatMap(({ address, position }) =>
-        position
-          ? [
-              {
-                label: [address?.freeformAddress, address?.country]
-                  .filter(Boolean)
-                  .join(', '),
-                at: [position.lat, position.lon] as LatLng,
-              },
-            ]
-          : [],
-      );
+      return results.flatMap(({ address, position }) => {
+        const codes =
+          `${address?.extendedPostalCode ?? ''},${address?.postalCode ?? ''}`
+            .split(',')
+            .map(plainCode)
+            .filter(Boolean);
+        if (!position || (fits && !fits(codes))) return [];
+        return [
+          {
+            label: [address?.freeformAddress, address?.country]
+              .filter(Boolean)
+              .join(', '),
+            at: [position.lat, position.lon] as LatLng,
+          },
+        ];
+      });
     } catch (e) {
       this.logger.warn(
         `TomTom geocode failed: ${e instanceof Error ? e.name : 'unknown'}`,
