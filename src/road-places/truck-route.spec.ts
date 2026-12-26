@@ -118,6 +118,10 @@ describe('readPostcode', () => {
     ['GB-CT17', 'CT17', 'GB'],
     ['E14 5AB', 'E14 5AB', 'GB'],
     ['D02 X285', 'D02 X285', 'IE'],
+    ['DE74 2DL', 'DE74 2DL', 'GB'],
+    ['DE74 2', 'DE74', 'GB'],
+    ['55 040', '55-040', 'PL'],
+    ['CZ25301', '253 01', 'CZ'],
     ['55116', '55116', null],
     ['1000', '1000', null],
   ])('reads %s', (text, code, country) =>
