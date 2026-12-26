@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { RoadPlacesController } from './road-places.controller';
 import { RoadPlacesService } from './road-places.service';
+import { SatelliteService } from './satellite.service';
 import { SavedPlacesService } from './saved-places.service';
 import { RoadPlacesSyncService } from './road-places-sync.service';
 
@@ -13,6 +14,7 @@ import { TruckRouteService } from './truck-route.service';
     RoadPlacesSyncService,
     SavedPlacesService,
     TruckRouteService,
+    SatelliteService,
   ],
 })
 export class RoadPlacesModule {}

@@ -1,13 +1,19 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
+  StreamableFile,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtGuard } from '../auth/guards/jwt.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -18,6 +24,7 @@ import { SavePlaceDto, UpdatePlaceDto } from './dto/save-place.dto';
 import { RoadPlacesService } from './road-places.service';
 import { TruckRouteDto } from './dto/truck-route.dto';
 import { TruckRouteService } from './truck-route.service';
+import { SatelliteService } from './satellite.service';
 import { SavedPlacesService } from './saved-places.service';
 
 @ApiTags('road-places')
@@ -29,6 +36,7 @@ export class RoadPlacesController {
     private places: RoadPlacesService,
     private saved: SavedPlacesService,
     private routes: TruckRouteService,
+    private satellite: SatelliteService,
   ) {}
 
   /** Truck parkings, rest areas and industrial zones near a route. */
@@ -45,6 +53,21 @@ export class RoadPlacesController {
   @HttpCode(200)
   async route(@Body() dto: TruckRouteDto) {
     return { route: await this.routes.route(dto.points) };
+  }
+
+  /** One satellite picture of the map (a screen takes dozens, hence no limit). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @SkipThrottle()
+  @Get('satellite/:z/:x/:y')
+  async satelliteTile(
+    @Param('z', ParseIntPipe) z: number,
+    @Param('x', ParseIntPipe) x: number,
+    @Param('y', ParseIntPipe) y: number,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { image, cache } = await this.satellite.tile(z, x, y);
+    res.setHeader('Cache-Control', cache);
+    return new StreamableFile(image, { type: 'image/jpeg' });
   }
 
   /** A new parking for the company's list, from the dispatcher or the driver. */
