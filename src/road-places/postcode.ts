@@ -43,6 +43,12 @@ function countryByShape(code: string): string | null {
   return null;
 }
 
+/** Czechs, Slovaks, Swedes and Greeks write "253 01"; "25301" finds nothing. */
+const spaced = (code: string, country: string): string =>
+  ['CZ', 'SK', 'SE', 'GR'].includes(country)
+    ? code.replace(/^(\d{3})(\d{2})$/, '$1 $2')
+    : code;
+
 /** A text that is nothing but a postcode: "55-040", "DE 55116", "CT17 9TJ". */
 export function readPostcode(text: string): Postcode | null {
   const t = text.trim().toUpperCase().replace(/\s+/g, ' ');
@@ -51,10 +57,16 @@ export function readPostcode(text: string): Postcode | null {
     /^([A-Z]{1,3})[ -]?(\d{2}-\d{3}|\d{3}[\d -]*(?: ?[A-Z]{2})?)$/,
   );
   const country = m && (OLD_PREFIX[m[1]] ?? m[1]);
-  if (m && country && EUROPE.includes(country)) return { code: m[2], country };
+  if (m && country && EUROPE.includes(country))
+    return { code: spaced(m[2], country), country };
   const british = t.match(/^(?:GB|UK)[ -](.+)$/)?.[1];
   if (british && countryByShape(british) === 'GB')
     return { code: british, country: 'GB' };
+  // A British code cut short, "DE74 2": the area before the space.
+  const cut = t.match(/^([A-Z]{1,2}\d[A-Z\d]?) \d$/)?.[1];
+  if (cut) return { code: cut, country: 'GB' };
+  const polish = t.match(/^(\d{2}) (\d{3})$/);
+  if (polish) return { code: `${polish[1]}-${polish[2]}`, country: 'PL' };
   const own = countryByShape(t);
   if (own) return { code: t, country: own };
   return /^\d{3} ?\d{1,3}$/.test(t) ? { code: t, country: null } : null;

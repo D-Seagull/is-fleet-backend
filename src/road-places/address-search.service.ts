@@ -8,6 +8,9 @@ export interface FoundAddress {
   at: LatLng;
 }
 
+/** Where trucks go: the map's countries and the ones they cross. */
+const AROUND = [...EUROPE, 'RS', 'TR', 'LI', 'AD', 'MC', 'SM'].join(',');
+
 interface TomTomAnswer {
   results?: {
     address?: {
@@ -30,7 +33,9 @@ export class AddressSearchService {
   /** The best matches; none without a key or when TomTom is down. */
   async find(text: string): Promise<FoundAddress[]> {
     const code = readPostcode(text);
-    return code ? this.byPostcode(code) : this.ask(text, 'limit=5');
+    if (code) return this.byPostcode(code);
+    // Without the countries "LE3 1UF Leicester" offers America and Brazil.
+    return this.ask(text, `limit=5&countrySet=${AROUND}`);
   }
 
   /** The place a postcode names: one per country that has it. */
