@@ -404,7 +404,9 @@ model DayPlan {
 /// in the day plan instead of typing the coordinates each time).
 model SavedParking {
   id          String   @id @default(uuid())
-  companyId   String
+  /// Who added it and may delete it; every company sees it.
+  /// null = ours: only an admin deletes it.
+  companyId   String?
   name        String
   address     String?
   coords      String?
@@ -413,12 +415,12 @@ model SavedParking {
   kind        String   @default("PARKING")
   /// null = not known
   fee         Boolean?
-  /// A comment for the whole company.
+  /// A comment, the same for all companies.
   note        String?
   createdById String
   createdAt   DateTime @default(now())
 
-  company Company @relation(fields: [companyId], references: [id])
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
 
   @@unique([companyId, name])
 }

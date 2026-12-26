@@ -58,6 +58,21 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Файл більше не доступний',
     'errors.groupNotFound': 'Група не знайдена',
     'errors.companyNotFound': 'Компанія не знайдена',
+
+    'errors.confirmNameMismatch': 'Назва не збігається — компанію не видалено',
+
+    'errors.cannotDeleteOwnCompany': 'Не можна видалити власну компанію',
+
+    'errors.companyMustBeDeactivated': 'Спершу деактивуйте компанію',
+
+    'errors.companyHasSystemUser':
+      'У компанії системний акаунт — видалити не можна',
+
+    'errors.companyHasAdmin':
+      'У компанії є акаунт адміністратора — видалити не можна',
+
+    'errors.companyHasCrossLinks':
+      'Компанія повʼязана з даними інших компаній — видалити не можна',
     'errors.userNotFound': 'Користувача не знайдено',
     'errors.accountDeleted': 'Акаунт видалено',
     'errors.lastAdminCannotDelete':
@@ -231,6 +246,22 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'The file is no longer available',
     'errors.groupNotFound': 'Group not found',
     'errors.companyNotFound': 'Company not found',
+
+    'errors.confirmNameMismatch':
+      'The name does not match — the company was not deleted',
+
+    'errors.cannotDeleteOwnCompany': 'You can’t delete your own company',
+
+    'errors.companyMustBeDeactivated': 'Deactivate the company first',
+
+    'errors.companyHasSystemUser':
+      'The company holds the system account — it can’t be deleted',
+
+    'errors.companyHasAdmin':
+      'The company has an administrator account — it can’t be deleted',
+
+    'errors.companyHasCrossLinks':
+      'The company is linked to other companies’ data — it can’t be deleted',
     'errors.userNotFound': 'User not found',
     'errors.accountDeleted': 'Account has been deleted',
     'errors.lastAdminCannotDelete':
@@ -395,6 +426,22 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Plik nie jest już dostępny',
     'errors.groupNotFound': 'Nie znaleziono grupy',
     'errors.companyNotFound': 'Nie znaleziono firmy',
+
+    'errors.confirmNameMismatch':
+      'Nazwa się nie zgadza — firma nie została usunięta',
+
+    'errors.cannotDeleteOwnCompany': 'Nie można usunąć własnej firmy',
+
+    'errors.companyMustBeDeactivated': 'Najpierw dezaktywuj firmę',
+
+    'errors.companyHasSystemUser':
+      'Firma ma konto systemowe — nie można jej usunąć',
+
+    'errors.companyHasAdmin':
+      'Firma ma konto administratora — nie można jej usunąć',
+
+    'errors.companyHasCrossLinks':
+      'Firma jest powiązana z danymi innych firm — nie można jej usunąć',
     'errors.userNotFound': 'Nie znaleziono użytkownika',
     'errors.accountDeleted': 'Konto zostało usunięte',
     'errors.lastAdminCannotDelete':
@@ -568,6 +615,21 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Failas nebepasiekiamas',
     'errors.groupNotFound': 'Grupė nerasta',
     'errors.companyNotFound': 'Įmonė nerasta',
+
+    'errors.confirmNameMismatch': 'Pavadinimas nesutampa — įmonė neištrinta',
+
+    'errors.cannotDeleteOwnCompany': 'Negalima ištrinti savo įmonės',
+
+    'errors.companyMustBeDeactivated': 'Pirmiausia deaktyvuokite įmonę',
+
+    'errors.companyHasSystemUser':
+      'Įmonėje yra sisteminė paskyra — ištrinti negalima',
+
+    'errors.companyHasAdmin':
+      'Įmonėje yra administratoriaus paskyra — ištrinti negalima',
+
+    'errors.companyHasCrossLinks':
+      'Įmonė susieta su kitų įmonių duomenimis — ištrinti negalima',
     'errors.userNotFound': 'Vartotojas nerastas',
     'errors.accountDeleted': 'Paskyra ištrinta',
     'errors.lastAdminCannotDelete':
@@ -734,6 +796,21 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Файл больше не доступен',
     'errors.groupNotFound': 'Группа не найдена',
     'errors.companyNotFound': 'Компания не найдена',
+
+    'errors.confirmNameMismatch': 'Название не совпадает — компания не удалена',
+
+    'errors.cannotDeleteOwnCompany': 'Нельзя удалить собственную компанию',
+
+    'errors.companyMustBeDeactivated': 'Сначала деактивируйте компанию',
+
+    'errors.companyHasSystemUser':
+      'В компании системный аккаунт — удалить нельзя',
+
+    'errors.companyHasAdmin':
+      'В компании есть аккаунт администратора — удалить нельзя',
+
+    'errors.companyHasCrossLinks':
+      'Компания связана с данными других компаний — удалить нельзя',
     'errors.userNotFound': 'Пользователь не найден',
     'errors.accountDeleted': 'Аккаунт удалён',
     'errors.lastAdminCannotDelete':

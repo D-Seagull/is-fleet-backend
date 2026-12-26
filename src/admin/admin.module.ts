@@ -3,10 +3,12 @@ import { AdminService } from './admin.service';
 import { AdminController } from './admin.controller';
 import { MailModule } from 'src/mail/mail.module';
 import { MessagesModule } from 'src/messages/messages.module';
+import { SupabaseStorageModule } from 'src/supabase-storage/supabase-storage.module';
+import { CompanyPurgeService } from './company-purge.service';
 
 @Module({
-  imports: [MailModule, MessagesModule],
-  providers: [AdminService],
+  imports: [MailModule, MessagesModule, SupabaseStorageModule],
+  providers: [AdminService, CompanyPurgeService],
   controllers: [AdminController],
 })
 export class AdminModule {}

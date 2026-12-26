@@ -6,6 +6,12 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { parsePosition } from '../road-places/position';
+import {
+  onSameSpot,
+  PARKING_FIELDS,
+  parkingEditor,
+} from '../road-places/shared-parkings';
 import { parseAlarmTime } from '../alarms/alarm-time';
 import type {
   MarkDayPlanSentDto,
@@ -241,12 +247,17 @@ export class DayPlanService {
     return { ok: true, scheduled };
   }
 
+  /** The confirmed parkings of all companies. */
   async parkings(userId: string) {
-    const { companyId } = await this.me(userId);
-    return this.prisma.savedParking.findMany({
-      where: { companyId },
+    const me = await parkingEditor(this.prisma, userId);
+    const all = await this.prisma.savedParking.findMany({
+      select: { ...PARKING_FIELDS, companyId: true },
       orderBy: { name: 'asc' },
     });
+    return all.map(({ companyId, ...p }) => ({
+      ...p,
+      canDelete: me.isAdmin || (!!companyId && companyId === me.companyId),
+    }));
   }
 
   async saveParking(userId: string, dto: SaveParkingDto) {
@@ -258,12 +269,23 @@ export class DayPlanService {
       coords: trimOrNull(dto.coords),
       guarded: dto.guarded ?? false,
     };
+    const at = fields.coords ? parsePosition(fields.coords) : null;
+    if (at) {
+      // Another company has this very place: one sign on the map is enough.
+      const others = await this.prisma.savedParking.findMany({
+        where: { OR: [{ companyId: null }, { companyId: { not: companyId } }] },
+        select: PARKING_FIELDS,
+      });
+      const same = onSameSpot(others, 'PARKING', at);
+      if (same) return same;
+    }
     try {
       // Same name again = update that parking (the list is by name).
       return await this.prisma.savedParking.upsert({
         where: { companyId_name: { companyId, name } },
         create: { ...fields, companyId, name, createdById: userId },
         update: fields,
+        select: PARKING_FIELDS,
       });
     } catch (e) {
       if (
@@ -276,10 +298,11 @@ export class DayPlanService {
     }
   }
 
+  /** Gone for every company, so only for the one that added it, or an admin. */
   async removeParking(userId: string, id: string) {
-    const { companyId } = await this.me(userId);
+    const { companyId, isAdmin } = await parkingEditor(this.prisma, userId);
     const { count } = await this.prisma.savedParking.deleteMany({
-      where: { id, companyId },
+      where: isAdmin ? { id } : { id, companyId },
     });
     if (count === 0) throw new NotFoundException('errors.notFound');
     return { ok: true };
