@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
 import { findPosition, parsePosition, shortLink } from './position';
 import { SavedPlacesService } from './saved-places.service';
@@ -149,13 +149,34 @@ describe('SavedPlacesService', () => {
     expect(data).toEqual([null, undefined]);
   });
 
-  it("does not update another company's place", async () => {
+  it('looks at the places of all companies, corrects any of them', async () => {
     const { service, prisma } = setup();
     await expect(
       service.update('m', 's9', { fee: true }),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.savedParking.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 's9', companyId: 'c1' } }),
+      expect.objectContaining({ where: { id: 's9' } }),
     );
+    await service.save('m', { position: '50.1, 8.2' });
+    const [query] = prisma.savedParking.findMany.mock.calls[0] as [object];
+    expect(query).not.toHaveProperty('where');
+  });
+
+  it('refuses a person without a company, unless it is an admin', async () => {
+    const { service, prisma } = setup();
+    prisma.user.findUnique.mockResolvedValue({
+      companyId: null,
+      role: 'MANAGER',
+    });
+    await expect(
+      service.save('m', { position: '50.1, 8.2' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    prisma.user.findUnique.mockResolvedValue({
+      companyId: null,
+      role: 'ADMIN',
+    });
+    expect(
+      (await service.save('a', { position: '50.1, 8.2' })).parking,
+    ).toMatchObject({ companyId: null });
   });
 });

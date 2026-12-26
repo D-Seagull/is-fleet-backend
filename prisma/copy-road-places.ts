@@ -2,8 +2,8 @@
  * Copy the parkings from this machine's database (DATABASE_URL in .env) into
  * another one, e.g. production:
  *   npm run copy:road-places                              what would be copied
- *   npm run copy:road-places -- --write                   the shared places
- *   npm run copy:road-places -- --write "Company name"    and that company's own
+ *   npm run copy:road-places -- --write                   copy: the shared places and
+ *                                                         the confirmed parkings
  *
  * It asks for the other database's address and keeps it nowhere. Only adds:
  * what is already there is never changed or deleted.
@@ -53,7 +53,6 @@ function connect(address: string): PrismaClient {
 async function main() {
   const args = process.argv.slice(2);
   const write = args.includes('--write');
-  const companyName = args.find((a) => !a.startsWith('--'));
 
   const from = new PrismaClient();
   const target = await askHidden(
@@ -86,64 +85,33 @@ async function main() {
       }
     }
 
-    // --- One company's confirmed parkings ----------------------------------
-    const lists = await from.company.findMany({
-      where: { savedParkings: { some: {} } },
-      select: { name: true, _count: { select: { savedParkings: true } } },
-    });
-    if (!companyName) {
-      console.log('Companies here with confirmed parkings (not copied now):');
-      for (const c of lists)
-        console.log(`  "${c.name}": ${c._count.savedParkings}`);
-    } else {
-      const only = async (db: PrismaClient, side: string) => {
-        const found = await db.company.findMany({
-          where: { name: { equals: companyName, mode: 'insensitive' } },
-          select: { id: true },
-        });
-        if (found.length !== 1)
-          throw new Error(
-            `${found.length} companies named "${companyName}" ${side}, need exactly one.`,
-          );
-        return found[0].id;
-      };
-      const [fromId, toId] = [
-        await only(from, 'here'),
-        await only(to, 'there'),
-      ];
-      const saved = await from.savedParking.findMany({
-        where: { companyId: fromId },
+    // --- The confirmed ones, for all companies too -------------------------
+    const [column] = await to.$queryRaw<{ is_nullable: string }[]>`
+      SELECT is_nullable FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = 'SavedParking' AND column_name = 'companyId'`;
+    if (column?.is_nullable !== 'YES')
+      throw new Error(
+        'The confirmed parkings need the newer backend there: deploy it, then run this again.',
+      );
+    const saved = await from.savedParking.findMany();
+    const key = (p: { kind: string; name: string; coords: string | null }) =>
+      [p.kind, p.name, p.coords].join('|');
+    const taken = new Set((await to.savedParking.findMany()).map(key));
+    const newOnes = saved.filter((p) => !taken.has(key(p)));
+    console.log(
+      `Confirmed parkings: ${saved.length} here, ${taken.size} there, ${newOnes.length} to add.`,
+    );
+    if (write && newOnes.length) {
+      const { count } = await to.savedParking.createMany({
+        // Nobody's there, so only an admin can delete them.
+        data: newOnes.map(({ id: _id, ...p }) => ({
+          ...p,
+          companyId: null,
+          createdById: 'import',
+        })),
       });
-      const taken = new Set(
-        (
-          await to.savedParking.findMany({
-            where: { companyId: toId },
-            select: { name: true },
-          })
-        ).map((p) => p.name),
-      );
-      const newOnes = saved.filter((p) => !taken.has(p.name));
-      console.log(
-        `Confirmed parkings of "${companyName}": ${saved.length} here, ${newOnes.length} to add.`,
-      );
-      if (write && newOnes.length) {
-        // The people here have other ids there.
-        const author = await to.user.findFirst({
-          where: { companyId: toId },
-          orderBy: { createdAt: 'asc' },
-          select: { id: true },
-        });
-        if (!author) throw new Error('That company has no people there yet.');
-        const { count } = await to.savedParking.createMany({
-          data: newOnes.map(({ id: _id, ...p }) => ({
-            ...p,
-            companyId: toId,
-            createdById: author.id,
-          })),
-          skipDuplicates: true,
-        });
-        console.log(`  added ${count}`);
-      }
+      console.log(`  added ${count}`);
     }
 
     console.log(

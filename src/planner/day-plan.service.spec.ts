@@ -145,7 +145,7 @@ describe('DayPlanService', () => {
     );
     prisma.user.findUnique.mockResolvedValue({
       companyId: null,
-      role: 'ADMIN',
+      role: 'MANAGER',
     });
     await expect(service.parkings('me')).rejects.toBeInstanceOf(
       ForbiddenException,
@@ -198,8 +198,9 @@ describe('DayPlanService', () => {
     expect(prisma.dayPlan.update.mock.calls[0][0].data.alarmId).toBeNull();
   });
 
-  it('saves a parking by trimmed name and deletes only inside the company', async () => {
+  it('saves a parking by trimmed name and deletes only what the company added', async () => {
     asRole('MANAGER');
+    prisma.savedParking.findMany.mockResolvedValue([]);
     await service.saveParking('me', {
       name: ' Saverne ',
       coords: '48.7, 7.3',
@@ -217,6 +218,44 @@ describe('DayPlanService', () => {
     await expect(service.removeParking('me', 'x')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('shows the parkings of all companies, not whose they are', async () => {
+    asRole('MANAGER');
+    prisma.savedParking.findMany.mockResolvedValue([
+      { id: 'a', companyId: 'co' },
+      { id: 'b', companyId: 'other' },
+      { id: 'c', companyId: null },
+    ]);
+    expect(await service.parkings('me')).toEqual([
+      { id: 'a', canDelete: true },
+      { id: 'b', canDelete: false },
+      { id: 'c', canDelete: false },
+    ]);
+    asRole('ADMIN');
+    expect((await service.parkings('me')).every((p) => p.canDelete)).toBe(true);
+    await service.removeParking('me', 'b');
+    expect(prisma.savedParking.deleteMany.mock.calls[0][0].where).toEqual({
+      id: 'b',
+    });
+  });
+
+  it("takes another company's parking on the same spot instead of a second one", async () => {
+    asRole('MANAGER');
+    const theirs = {
+      id: 'b',
+      name: 'TIR',
+      kind: 'PARKING',
+      coords: '48.7, 7.3',
+    };
+    prisma.savedParking.findMany.mockResolvedValue([theirs]);
+    expect(
+      await service.saveParking('me', {
+        name: 'Saverne',
+        coords: '48.7001, 7.3',
+      }),
+    ).toEqual(theirs);
+    expect(prisma.savedParking.upsert).not.toHaveBeenCalled();
   });
 
   it('puts a truck in "Запланована" by hand and takes it out of every plan from today on', async () => {

@@ -1,53 +1,37 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { SavePlaceDto, UpdatePlaceDto } from './dto/save-place.dto';
-import { kmBetween } from './geo';
-import { findPosition, parsePosition } from './position';
-
-/** Closer than this to a saved one = the same place. */
-const SAME_KM = 0.1;
+import { findPosition } from './position';
+import { onSameSpot, PARKING_FIELDS, parkingEditor } from './shared-parkings';
 
 /** undefined = leave as it is. */
 const noteOf = (note?: string | null) =>
   note === undefined ? undefined : note?.trim() || null;
 
-/** The company's own parkings and industrial zones: people confirmed these. */
+/** Parkings and industrial zones people confirmed: one list for all companies. */
 @Injectable()
 export class SavedPlacesService {
   constructor(private prisma: PrismaService) {}
-
-  private async companyOf(userId: string): Promise<string> {
-    const me = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { companyId: true },
-    });
-    if (!me?.companyId) throw new ForbiddenException('errors.forbidden');
-    return me.companyId;
-  }
 
   /**
    * Adds a place. Never changes one that is already there: the same spot comes
    * back with `created: false`, a taken name gets the coordinates after it.
    */
   async save(userId: string, dto: SavePlaceDto) {
-    const companyId = await this.companyOf(userId);
+    const { companyId } = await parkingEditor(this.prisma, userId);
     const at = await findPosition(dto.position);
     if (!at) throw new BadRequestException('errors.badRequest');
 
     const kind = dto.kind ?? 'PARKING';
     const saved = await this.prisma.savedParking.findMany({
-      where: { companyId },
+      select: PARKING_FIELDS,
     });
-    const same = saved.find((s) => {
-      const p = s.kind === kind && s.coords ? parsePosition(s.coords) : null;
-      return p && kmBetween(p, at) < SAME_KM;
-    });
+    const same = onSameSpot(saved, kind, at);
     if (same) return { created: false, parking: same };
 
     const where = `${at[0].toFixed(3)}, ${at[1].toFixed(3)}`;
@@ -70,7 +54,10 @@ export class SavedPlacesService {
     try {
       return {
         created: true,
-        parking: await this.prisma.savedParking.create({ data }),
+        parking: await this.prisma.savedParking.create({
+          data,
+          select: PARKING_FIELDS,
+        }),
       };
     } catch (e) {
       // Someone took the name meanwhile (a double tap, or a second driver).
@@ -78,8 +65,9 @@ export class SavedPlacesService {
         e instanceof Prisma.PrismaClientKnownRequestError &&
         e.code === 'P2002'
       ) {
-        const parking = await this.prisma.savedParking.findUnique({
-          where: { companyId_name: { companyId, name } },
+        const parking = await this.prisma.savedParking.findFirst({
+          where: { companyId, name },
+          select: PARKING_FIELDS,
         });
         if (parking) return { created: false, parking };
       }
@@ -87,10 +75,11 @@ export class SavedPlacesService {
     }
   }
 
+  /** Any company may correct what is known about a place. */
   async update(userId: string, id: string, dto: UpdatePlaceDto) {
-    const companyId = await this.companyOf(userId);
+    await parkingEditor(this.prisma, userId);
     const { count } = await this.prisma.savedParking.updateMany({
-      where: { id, companyId },
+      where: { id },
       data: {
         kind: dto.kind,
         fee: dto.fee,
@@ -99,6 +88,9 @@ export class SavedPlacesService {
       },
     });
     if (!count) throw new NotFoundException('errors.notFound');
-    return this.prisma.savedParking.findUnique({ where: { id } });
+    return this.prisma.savedParking.findUnique({
+      where: { id },
+      select: PARKING_FIELDS,
+    });
   }
 }
