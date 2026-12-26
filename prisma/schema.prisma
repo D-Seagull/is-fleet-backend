@@ -325,6 +325,9 @@ model Trip {
   id                String     @id @default(uuid())
   title             String
   status            TripStatus @default(ASSIGNED)
+  /// Має сенс лише при status = ON_SITE: false — на завантаженні, true — на розвантаженні.
+  /// Окреме поле, а не новий статус: старі застосунки невідомий статус не переживуть.
+  atUnloading       Boolean    @default(false)
   managerId         String
   driverId          String
   truckId           String
@@ -1048,6 +1051,8 @@ model TripStatusEvent {
   companyId  String
   fromStatus TripStatus?
   toStatus   TripStatus
+  /// For toStatus = ON_SITE: at the unloading place (else at the loading one).
+  atUnloading Boolean    @default(false)
   /// null = the system (e.g. auto-complete).
   actorId    String?
   actorRole  Role?
