@@ -22,6 +22,7 @@ describe('SignupService', () => {
     id: 'c0',
     inviteToken: 'old-token',
     inviteExpiry: new Date('2027-01-01'),
+    inviteEmail: 'typo@acme.eu',
     pilotEndsAt: new Date('2027-01-24'),
     billingStatus: 'TRIAL',
     isActive: true,
@@ -145,6 +146,7 @@ describe('SignupService', () => {
       const { where, data } = prisma.company.update.mock.calls[0][0];
       expect(where).toEqual({ id: 'c0' });
       expect(data.inviteToken).not.toBe('old-token');
+      expect(data.inviteEmail).toBe('right@acme.eu');
       expect(mail.sendTrialInvite.mock.calls[0][0]).toMatchObject({
         to: 'right@acme.eu',
         inviteLink: `https://app.isfleet.eu/register?token=${data.inviteToken}`,
@@ -164,6 +166,7 @@ describe('SignupService', () => {
         data: {
           inviteToken: 'old-token',
           inviteExpiry: company.inviteExpiry,
+          inviteEmail: 'typo@acme.eu',
           pilotEndsAt: company.pilotEndsAt,
         },
       });

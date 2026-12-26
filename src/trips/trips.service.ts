@@ -18,7 +18,15 @@ import { PushService } from '../push/push.service';
 import { ReactionsService } from '../reactions/reactions.service';
 import { fullName } from '../common/utils/full-name';
 import { t } from '../i18n/i18n';
-import { OPEN_TRIP_STATUSES, sortByProgress } from './trip-order';
+import {
+  OPEN_TRIP_STATUSES,
+  resolveAtUnloading,
+  sortByProgress,
+  tripStatusKey,
+} from './trip-order';
+import { normaliseConditions } from './trip-conditions';
+import { shiftStops } from './shift-stops';
+import { wasLoaded } from '../planner/planner-board';
 import { pushTitle } from '../push/push-titles';
 import {
   assertTruckInCompany,
@@ -191,6 +199,7 @@ export class TripsService {
           truckId: dto.truckId,
           companyId,
           notes: dto.notes,
+          conditions: normaliseConditions(dto.conditions),
           orderNumber: dto.orderNumber,
           stops: dto.stops?.length
             ? {
@@ -204,6 +213,7 @@ export class TripsService {
                   windowDate: s.windowDate,
                   windowStart: s.windowStart,
                   windowEnd: s.windowEnd,
+                  windowEndDate: s.windowEndDate,
                 })),
               }
             : undefined,
@@ -290,7 +300,9 @@ export class TripsService {
     return trips.map((tr) => ({
       ...tr,
       deletedBy:
-        tr.deletedAt && tr.deletedById ? (byId.get(tr.deletedById) ?? null) : null,
+        tr.deletedAt && tr.deletedById
+          ? (byId.get(tr.deletedById) ?? null)
+          : null,
     }));
   }
 
@@ -498,11 +510,20 @@ export class TripsService {
    * themselves). Best effort — a failed log must never fail the status change.
    */
   private async recordStatusEvent(
-    trip: { id: string; companyId: string; status: TripStatus },
+    trip: {
+      id: string;
+      companyId: string;
+      status: TripStatus;
+      atUnloading?: boolean;
+    },
     to: TripStatus | undefined,
     actor: { id: string; role: string } | null,
+    atUnloading = false,
   ) {
-    if (!to || to === trip.status) return;
+    if (!to) return;
+    // Loading place → unloading place is a change too, both are ON_SITE.
+    const moved = to === 'ON_SITE' && atUnloading !== !!trip.atUnloading;
+    if (to === trip.status && !moved) return;
     try {
       await this.prisma.tripStatusEvent.create({
         data: {
@@ -510,6 +531,7 @@ export class TripsService {
           companyId: trip.companyId,
           fromStatus: trip.status,
           toStatus: to,
+          atUnloading,
           actorId: actor?.id ?? null,
           actorRole: (actor?.role as Role | undefined) ?? null,
         },
@@ -523,6 +545,37 @@ export class TripsService {
     }
   }
 
+  /** What a status change writes: the status and, on site, which place. */
+  private async statusData(
+    trip: { id: string; status: TripStatus; atUnloading?: boolean },
+    dto: UpdateTripDto,
+  ) {
+    if (!dto.status) return { atUnloading: undefined };
+    if (dto.status !== 'ON_SITE') {
+      return { status: dto.status, atUnloading: false };
+    }
+    // Only an older app leaves the place out; the history then decides.
+    const milestone =
+      dto.atUnloading === undefined && trip.status !== 'ON_SITE'
+        ? await this.prisma.tripStatusEvent.findFirst({
+            where: {
+              tripId: trip.id,
+              toStatus: { in: ['LOADED', 'ASSIGNED', 'ACCEPTED'] },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { toStatus: true },
+          })
+        : null;
+    return {
+      status: dto.status,
+      atUnloading: resolveAtUnloading(
+        trip,
+        dto.atUnloading,
+        milestone?.toStatus,
+      ),
+    };
+  }
+
   async updateStatus(
     id: string,
     companyId: string,
@@ -530,11 +583,12 @@ export class TripsService {
     actor: { id: string; role: string } | null = null,
   ) {
     const before = await this.findOne(id, companyId);
+    const data = await this.statusData(before, dto);
     const updated = await this.prisma.trip.update({
       where: { id },
-      data: { status: dto.status, ...departResetFor(dto.status) },
+      data: { ...data, ...departResetFor(dto.status) },
     });
-    await this.recordStatusEvent(before, dto.status, actor);
+    await this.recordStatusEvent(before, dto.status, actor, data.atUnloading);
     this.emitTripUpdated(id, companyId, updated.driverId);
     if (dto.status) await this.afterStatusChange(updated.driverId, dto.status);
     return updated;
@@ -560,6 +614,7 @@ export class TripsService {
             windowDate: s.windowDate,
             windowStart: s.windowStart,
             windowEnd: s.windowEnd,
+            windowEndDate: s.windowEndDate,
           })),
         });
       }
@@ -569,6 +624,9 @@ export class TripsService {
       where: { id },
       data: {
         notes: dto.notes,
+        ...(dto.conditions !== undefined
+          ? { conditions: normaliseConditions(dto.conditions) }
+          : {}),
         orderNumber: dto.orderNumber,
         // назва рейсу перераховується клієнтом з адрес; оновлюємо лише коли передана
         ...(dto.title !== undefined ? { title: dto.title } : {}),
@@ -577,6 +635,81 @@ export class TripsService {
     });
     this.emitTripUpdated(id, companyId, existing.driverId);
     return updated;
+  }
+
+  /**
+   * Move the trip's dates by whole days (dragged along the planner calendar).
+   * A manager moves only their own trips or those of trucks they manage.
+   * Returns the moved stops: the client tells the driver about them in chat.
+   */
+  async shiftDates(
+    id: string,
+    companyId: string | null,
+    days: number,
+    actor: { id: string; role: string },
+  ) {
+    // Only ADMIN comes without a company (AdminInterceptor).
+    if (!companyId && actor.role !== 'ADMIN') {
+      throw new NotFoundException('errors.tripNotFound');
+    }
+    const trip = await this.prisma.trip.findFirst({
+      where: { id, deletedAt: null, ...(companyId ? { companyId } : {}) },
+      select: {
+        title: true,
+        orderNumber: true,
+        status: true,
+        companyId: true,
+        driverId: true,
+        managerId: true,
+        truck: { select: { managerId: true } },
+        stops: { orderBy: { order: 'asc' } },
+        statusEvents: {
+          where: { toStatus: { in: ['LOADED', 'ASSIGNED', 'ACCEPTED'] } },
+          select: { toStatus: true },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+    if (!trip) throw new NotFoundException('errors.tripNotFound');
+    if (
+      actor.role === 'MANAGER' &&
+      trip.managerId !== actor.id &&
+      trip.truck.managerId !== actor.id
+    ) {
+      throw new ForbiddenException('errors.forbidden');
+    }
+    const moved =
+      trip.status === 'DELIVERED'
+        ? null
+        : shiftStops(
+            trip.stops,
+            wasLoaded(trip.status, trip.statusEvents[0]?.toStatus),
+            days,
+          );
+    if (!moved) throw new BadRequestException('errors.tripDatesNotMovable');
+
+    await this.prisma.$transaction([
+      ...moved.map((s) =>
+        this.prisma.tripStop.update({
+          where: { id: s.id },
+          data: { windowDate: s.windowDate, windowEndDate: s.windowEndDate },
+        }),
+      ),
+      this.prisma.trip.update({
+        where: { id },
+        data: { updatedAt: new Date() },
+      }),
+    ]);
+    this.emitTripUpdated(id, trip.companyId, trip.driverId);
+    return {
+      id,
+      title: trip.title,
+      orderNumber: trip.orderNumber,
+      driverId: trip.driverId,
+      managerId: trip.managerId,
+      stops: moved,
+    };
   }
 
   /** Reassign a trip to a different driver (manager action).
@@ -711,6 +844,7 @@ export class TripsService {
           title: blocking.title,
           orderNumber: blocking.orderNumber,
           status: blocking.status,
+          atUnloading: blocking.atUnloading,
           driverName: fullName(blocking.driver),
         },
       });
@@ -747,7 +881,6 @@ export class TripsService {
           data: {
             truckId: target.id,
             driverId: target.currentDriverId,
-            status: 'ASSIGNED',
           },
           include: tripInclude,
         }),
@@ -756,7 +889,6 @@ export class TripsService {
           data: {
             truckId: thirdTruck.id,
             driverId: thirdTruck.currentDriverId,
-            status: 'ASSIGNED',
           },
           include: tripInclude,
         }),
@@ -1049,7 +1181,9 @@ export class TripsService {
   ) {
     const updated = await this.prisma.trip.update({
       where: { id: tripId },
-      data: { truckId, driverId: newDriverId, status: 'ASSIGNED' },
+      // Only the truck (and its driver) change: the trip keeps its status —
+      // a load moved to another truck on the road is still loaded.
+      data: { truckId, driverId: newDriverId },
       include: tripInclude,
     });
     return this.afterTripMoved(
@@ -1089,7 +1223,13 @@ export class TripsService {
         deletedAt: null,
         status: { in: [...ACTIVE_STATUSES] },
       },
-      select: { id: true, title: true, orderNumber: true, status: true },
+      select: {
+        id: true,
+        title: true,
+        orderNumber: true,
+        status: true,
+        atUnloading: true,
+      },
       orderBy: { createdAt: 'desc' },
     });
     if (busy) {
@@ -1126,8 +1266,11 @@ export class TripsService {
       triggeredById,
     );
 
-    // Пуш новому водієві. Тип NEW_TRIP навмисно: застосунок водія вже вміє
-    // показати його з кнопкою «ОК», яка переводить рейс в ACCEPTED.
+    // Пуш новому водієві. Рейс, якого ще не прийняли, — NEW_TRIP: застосунок
+    // водія показує його з кнопкою «ОК», яка переводить рейс в ACCEPTED.
+    // Рейс, що вже в роботі, зберігає статус, тож «ОК → ACCEPTED» відкотив би
+    // його назад: для нього інший тип, який застосунок показує як звичайне
+    // повідомлення.
     const loadingStop = updated.stops.find((s) => s.type === 'LOADING');
     const address = loadingStop?.address?.trim();
     await this.push.sendLocalizedToUsers(
@@ -1136,7 +1279,13 @@ export class TripsService {
         title: t(lang, 'push.newLoading'),
         body: address ? address : updated.title,
       }),
-      { data: { type: 'NEW_TRIP', tripId, truckId } },
+      {
+        data: {
+          type: updated.status === 'ASSIGNED' ? 'NEW_TRIP' : 'TRUCK_CHANGED',
+          tripId,
+          truckId,
+        },
+      },
     );
 
     // The previous driver's live sockets must leave the trip room.
@@ -1341,18 +1490,21 @@ export class TripsService {
       },
     });
     if (!trip) throw new ForbiddenException('errors.noAccessTrip');
+    const data = await this.statusData(trip, dto);
     const updated = await this.prisma.trip.update({
       where: { id },
-      data: { status: dto.status, ...departResetFor(dto.status) },
+      data: { ...data, ...departResetFor(dto.status) },
       include: {
         truck: { select: { plate: true } },
         driver: { select: { firstName: true, lastName: true } },
       },
     });
-    await this.recordStatusEvent(trip, dto.status, {
-      id: driverId,
-      role: 'DRIVER',
-    });
+    await this.recordStatusEvent(
+      trip,
+      dto.status,
+      { id: driverId, role: 'DRIVER' },
+      data.atUnloading,
+    );
     // Driver changed it themselves (their app updates optimistically); push
     // to the company room + trip room so web managers see it live.
     this.emitTripUpdated(id, trip.companyId, null);
@@ -1368,6 +1520,7 @@ export class TripsService {
         plate: updated.truck?.plate ?? '',
         driverName: fullName(updated.driver),
         status: dto.status,
+        atUnloading: data.atUnloading,
       });
     }
     if (dto.status) await this.afterStatusChange(driverId, dto.status);
@@ -1565,6 +1718,8 @@ export class TripsService {
       plate: string;
       driverName: string;
       status: TripStatus;
+      /** With ON_SITE: at the unloading place. */
+      atUnloading?: boolean;
     },
   ) {
     this.gateway.server.to(managerId).emit('tripStatusNotice', n);
@@ -1584,7 +1739,7 @@ export class TripsService {
               body: t(lang, 'push.tripStatusBody', {
                 plate: n.plate,
                 title: n.title,
-                status: t(lang, `tripStatus.${n.status}`),
+                status: t(lang, tripStatusKey(n.status, n.atUnloading)),
               }),
             },
       {

@@ -64,6 +64,7 @@ export class SignupService {
         id: true,
         inviteToken: true,
         inviteExpiry: true,
+        inviteEmail: true,
         pilotEndsAt: true,
         billingStatus: true,
         isActive: true,
@@ -85,6 +86,7 @@ export class SignupService {
     const trial = {
       inviteToken: randomUUID(),
       inviteExpiry: daysFromNow(INVITE_DAYS),
+      inviteEmail: dto.email,
       pilotEndsAt: daysFromNow(TRIAL_DAYS),
     };
     const company = taken
@@ -109,10 +111,10 @@ export class SignupService {
       // The new link never left: a new company goes away, an earlier one gets its old link back,
       // and the visitor can simply try again.
       if (taken) {
-        const { inviteToken, inviteExpiry, pilotEndsAt } = taken;
+        const { inviteToken, inviteExpiry, inviteEmail, pilotEndsAt } = taken;
         await this.prisma.company.update({
           where: { id: taken.id },
-          data: { inviteToken, inviteExpiry, pilotEndsAt },
+          data: { inviteToken, inviteExpiry, inviteEmail, pilotEndsAt },
         });
       } else {
         await this.prisma.company.delete({ where: { id: company.id } });

@@ -3,17 +3,23 @@ import {
   IsOptional,
   IsArray,
   ValidateNested,
-  IsEnum,
   IsInt,
   IsUUID,
   Matches,
+  IsIn,
 } from 'class-validator';
+import {
+  STOP_TYPES,
+  TRIP_CONDITIONS,
+  type StopTypeKey,
+  type TripCondition,
+} from '../trip-conditions';
 import { Transform, Type } from 'class-transformer';
 import { trimOrderNumber } from 'src/common/utils/order-number';
 
 export class TripStopDto {
-  @IsEnum(['LOADING', 'UNLOADING', 'WAYPOINT'])
-  type: 'LOADING' | 'UNLOADING' | 'WAYPOINT';
+  @IsIn(STOP_TYPES)
+  type: StopTypeKey;
 
   @IsInt()
   @IsOptional()
@@ -48,6 +54,11 @@ export class TripStopDto {
   @IsOptional()
   @Matches(/^\d{2}:\d{2}$/)
   windowEnd?: string;
+
+  // Кінцева дата, коли вікно йде через ніч (паркінг); без неї — той самий день.
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  windowEndDate?: string;
 }
 
 export class CreateTripDto {
@@ -63,6 +74,12 @@ export class CreateTripDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  // Умови рейсу (ADR, TEMPERATURE …) — ключі з TRIP_CONDITIONS.
+  @IsArray()
+  @IsIn(TRIP_CONDITIONS, { each: true })
+  @IsOptional()
+  conditions?: TripCondition[];
 
   @Transform(trimOrderNumber)
   @IsString()

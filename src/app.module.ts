@@ -11,6 +11,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { TrucksModule } from './trucks/trucks.module';
 import { TripsModule } from './trips/trips.module';
 import { OrderImportModule } from './order-import/order-import.module';
+import { PlannerModule } from './planner/planner.module';
+import { RoadPlacesModule } from './road-places/road-places.module';
 import { DocumentsModule } from './documents/documents.module';
 import { MessagesModule } from './messages/messages.module';
 import { TranslationModule } from './translation/translation.module';
@@ -53,6 +55,8 @@ import { validateEnv } from './config/env.validation';
     TrucksModule,
     TripsModule,
     OrderImportModule,
+    PlannerModule,
+    RoadPlacesModule,
     DocumentsModule,
     MessagesModule,
     TranslationModule,
