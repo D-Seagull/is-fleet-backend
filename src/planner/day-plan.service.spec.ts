@@ -1,5 +1,9 @@
 import { Test } from '@nestjs/testing';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { DayPlanService } from './day-plan.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -11,6 +15,7 @@ describe('DayPlanService', () => {
     dayPlan: Record<string, jest.Mock>;
     savedParking: Record<string, jest.Mock>;
     alarm: Record<string, jest.Mock>;
+    $transaction: jest.Mock;
   };
 
   const asRole = (role: string) =>
@@ -31,7 +36,10 @@ describe('DayPlanService', () => {
         upsert: jest.fn().mockResolvedValue({ id: 'p' }),
         update: jest.fn().mockResolvedValue({ id: 'p' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        count: jest.fn().mockResolvedValue(0),
       },
+      $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
       savedParking: {
         findMany: jest.fn().mockResolvedValue([]),
         upsert: jest.fn().mockResolvedValue({ id: 'k' }),
@@ -75,6 +83,32 @@ describe('DayPlanService', () => {
     await expect(service.get('me', 't', '2026-12-20')).resolves.toBeUndefined();
     prisma.truck.findFirst.mockResolvedValue({ managerId: 'me' });
     await expect(service.save('me', dto)).resolves.toEqual({ id: 'p' });
+  });
+
+  it('deletes only an unsent draft, and only on a truck I may plan', async () => {
+    asRole('MANAGER');
+    await expect(
+      service.removeDraft('me', 't', '2026-12-20'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.dayPlan.deleteMany).not.toHaveBeenCalled();
+
+    prisma.truck.findFirst.mockResolvedValue({ managerId: 'me' });
+    await service.removeDraft('me', 't', '2026-12-20');
+    expect(prisma.dayPlan.deleteMany.mock.calls[0][0].where).toMatchObject({
+      truckId: 't',
+      date: '2026-12-20',
+      sentAt: null,
+    });
+    // A hand-made "Запланована" mark is emptied, not lost.
+    expect(prisma.dayPlan.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { sentAt: null, scheduled: true },
+      data: { info: null, parkingName: null },
+    });
+
+    prisma.dayPlan.count.mockResolvedValue(1);
+    await expect(
+      service.removeDraft('me', 't', '2026-12-20'),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('lets a teamlead plan any truck of the company', async () => {

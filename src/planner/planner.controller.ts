@@ -17,7 +17,12 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { PlannerService } from './planner.service';
-import { BoardQueryDto, CalendarQueryDto } from './dto/board-query.dto';
+import {
+  BoardQueryDto,
+  CalendarQueryDto,
+  SaveTruckMemoDto,
+  SetCardOrderDto,
+} from './dto/board-query.dto';
 import { DayPlanService } from './day-plan.service';
 import {
   DayPlanQueryDto,
@@ -42,6 +47,20 @@ export class PlannerController {
   @Get('board')
   board(@GetUser('id') userId: string, @Query() query: BoardQueryDto) {
     return this.planner.board(userId, query.scope ?? 'my');
+  }
+
+  /** My own order of the cards in a column (nobody else sees it). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('card-order')
+  setCardOrder(@GetUser('id') userId: string, @Body() dto: SetCardOrderDto) {
+    return this.planner.setCardOrder(userId, dto.column, dto.truckIds);
+  }
+
+  /** My private note about a truck (nobody else sees it); empty = remove. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('truck-memo')
+  saveTruckMemo(@GetUser('id') userId: string, @Body() dto: SaveTruckMemoDto) {
+    return this.planner.saveTruckMemo(userId, dto.truckId, dto.content);
   }
 
   /** The calendar plan: trips by day and day-plan state, per truck. */
@@ -78,6 +97,16 @@ export class PlannerController {
   @Put('day-plan')
   saveDayPlan(@GetUser('id') userId: string, @Body() dto: SaveDayPlanDto) {
     return this.dayPlans.save(userId, dto);
+  }
+
+  /** Delete the draft of a truck's plan for a day (a sent plan stays). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Delete('day-plan')
+  removeDayPlanDraft(
+    @GetUser('id') userId: string,
+    @Query() q: DayPlanQueryDto,
+  ) {
+    return this.dayPlans.removeDraft(userId, q.truckId, q.date);
   }
 
   /** The plan's message went to the driver (sent by the client's chat send). */

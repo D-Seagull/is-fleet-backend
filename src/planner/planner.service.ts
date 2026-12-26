@@ -1,3 +1,4 @@
+import { HAS_PLAN } from './day-plan.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -193,7 +194,12 @@ export class PlannerService {
         },
       }),
       this.prisma.dayPlan.findMany({
-        where: { companyId: me.companyId, truck: truckWhere, date: inRange },
+        where: {
+          companyId: me.companyId,
+          truck: truckWhere,
+          date: inRange,
+          ...HAS_PLAN,
+        },
         select: { truckId: true, date: true, sentAt: true },
       }),
     ]);
@@ -344,12 +350,25 @@ export class PlannerService {
       .filter((r) => r.current)
       .map((r) => r.current.id);
 
-    const [lastDelivery, tripMsgs, dmMsgs, plans] = await Promise.all([
-      this.lastDeliveryByTruck(freeTruckIds),
-      this.lastTripMessages(userId, currentTripIds),
-      this.lastDirectMessages(userId, idleDriverIds),
-      this.planState(me.companyId, now.slice(0, 10)),
-    ]);
+    const [lastDelivery, tripMsgs, dmMsgs, plans, pins, memos] =
+      await Promise.all([
+        this.lastDeliveryByTruck(freeTruckIds),
+        this.lastTripMessages(userId, currentTripIds),
+        this.lastDirectMessages(userId, idleDriverIds),
+        this.planState(me.companyId, now.slice(0, 10)),
+        this.prisma.boardPin.findMany({
+          where: { userId },
+          select: { truckId: true, column: true, position: true },
+        }),
+        this.prisma.truckMemo.findMany({
+          where: { userId },
+          select: { truckId: true, content: true },
+        }),
+      ]);
+    const pinOf = new Map(
+      pins.map((p) => [p.truckId, { column: p.column, position: p.position }]),
+    );
+    const memoOf = new Map(memos.map((m) => [m.truckId, m.content]));
     const names = await this.senderNames([
       ...[...tripMsgs.values(), ...dmMsgs.values()].map((m) => m.senderId),
     ]);
@@ -400,6 +419,10 @@ export class PlannerService {
           planSent: plans.sentToday.has(truck.id),
           /** In the "Запланована" column: has its instructions, needs no attention. */
           scheduled: plans.scheduled.has(truck.id),
+          /** Placed by hand by the caller (counts only in that column). */
+          pin: pinOf.get(truck.id) ?? null,
+          /** The caller's private note about the truck. */
+          memo: memoOf.get(truck.id) ?? null,
           lastDelivery: current ? null : (lastDelivery.get(truck.id) ?? null),
           lastMessage: current
             ? toMessage(tripMsgs.get(current.id))
@@ -409,6 +432,77 @@ export class PlannerService {
         };
       }),
     };
+  }
+
+  /** The caller's private note about a truck of their company; empty = remove. */
+  async saveTruckMemo(userId: string, truckId: string, content: string) {
+    const me = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true },
+    });
+    const truck =
+      me?.companyId &&
+      (await this.prisma.truck.findFirst({
+        where: { id: truckId, companyId: me.companyId },
+        select: { id: true },
+      }));
+    if (!truck) throw new NotFoundException('errors.truckNotFound');
+    if (!content.trim()) {
+      await this.prisma.truckMemo.deleteMany({ where: { userId, truckId } });
+    } else {
+      await this.prisma.truckMemo.upsert({
+        where: { userId_truckId: { userId, truckId } },
+        create: { userId, truckId, content },
+        update: { content },
+      });
+    }
+    return { ok: true };
+  }
+
+  /**
+   * The caller's own order of a column: `truckIds` top first, or none to go
+   * back to the automatic order. Trucks they placed in it earlier that the
+   * list doesn't name (hidden in the "my" view) stay, below the named ones.
+   */
+  async setCardOrder(userId: string, column: string, truckIds: string[]) {
+    const me = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true },
+    });
+    if (!me?.companyId) throw new NotFoundException('errors.truckNotFound');
+    if (truckIds.length === 0) {
+      await this.prisma.boardPin.deleteMany({ where: { userId, column } });
+      return { ok: true };
+    }
+    const [own, rest] = await Promise.all([
+      this.prisma.truck.count({
+        where: { id: { in: truckIds }, companyId: me.companyId },
+      }),
+      this.prisma.boardPin.findMany({
+        where: { userId, column, truckId: { notIn: truckIds } },
+        orderBy: { position: 'asc' },
+        select: { truckId: true },
+      }),
+    ]);
+    if (own !== truckIds.length) {
+      throw new NotFoundException('errors.truckNotFound');
+    }
+    const order = [...truckIds, ...rest.map((r) => r.truckId)];
+    await this.prisma.$transaction([
+      this.prisma.boardPin.deleteMany({
+        where: { userId, OR: [{ column }, { truckId: { in: truckIds } }] },
+      }),
+      this.prisma.boardPin.createMany({
+        data: order.map((truckId, position) => ({
+          userId,
+          truckId,
+          column,
+          position,
+        })),
+        skipDuplicates: true,
+      }),
+    ]);
+    return { ok: true };
   }
 
   /**

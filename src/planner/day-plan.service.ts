@@ -18,6 +18,25 @@ const trimOrNull = (v: string | null | undefined) => {
   return t ? t : null;
 };
 
+/** The fields of a plan with nothing filled in. */
+const EMPTY_PLAN = {
+  parkingName: null,
+  parkingAddress: null,
+  parkingCoords: null,
+  parkingGuarded: false,
+  pauseHours: null,
+  arrivalTime: null,
+  arrivalStopId: null,
+  ref: null,
+  info: null,
+  alarmAt: null,
+};
+
+/** Sent, or a draft with something in it — not a bare "Запланована" mark. */
+export const HAS_PLAN: Prisma.DayPlanWhereInput = {
+  OR: [{ sentAt: { not: null } }, { NOT: EMPTY_PLAN }],
+};
+
 /**
  * Day plans ("План на день") and the company's saved parkings.
  *
@@ -90,6 +109,30 @@ export class DayPlanService {
       },
       update: { ...fields, updatedById: userId },
     });
+  }
+
+  /**
+   * Throw away a day's draft. A plan already sent stays (the driver has it).
+   * A truck put into "Запланована" by hand that day keeps the mark: its row
+   * is only emptied.
+   */
+  async removeDraft(userId: string, truckId: string, date: string) {
+    await this.truckFor(userId, truckId, true);
+    const draft = { truckId, date, sentAt: null };
+    const [, , left] = await this.prisma.$transaction([
+      this.prisma.dayPlan.updateMany({
+        where: { ...draft, scheduled: true },
+        data: { ...EMPTY_PLAN, updatedById: userId },
+      }),
+      this.prisma.dayPlan.deleteMany({
+        where: { ...draft, OR: [{ scheduled: null }, { scheduled: false }] },
+      }),
+      this.prisma.dayPlan.count({
+        where: { truckId, date, sentAt: { not: null } },
+      }),
+    ]);
+    if (left > 0) throw new ConflictException('errors.dayPlanSent');
+    return { ok: true };
   }
 
   async markSent(userId: string, id: string, dto: MarkDayPlanSentDto) {

@@ -1,6 +1,54 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, Matches, Max, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+
+/** Every column a card can be shown in (status columns + marks). */
+export const CARD_COLUMNS = [
+  'FREE',
+  'LOADING',
+  'UNLOADING',
+  'SCHEDULED',
+  'REPAIR',
+] as const;
+
+/** The caller's own order of cards in a column, top first; empty = automatic. */
+export class SetCardOrderDto {
+  @ApiProperty({ enum: CARD_COLUMNS })
+  @IsIn(CARD_COLUMNS)
+  column: (typeof CARD_COLUMNS)[number];
+
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  truckIds: string[];
+}
+
+/** The caller's private note about a truck; empty = remove it. */
+export class SaveTruckMemoDto {
+  @ApiProperty()
+  @IsUUID()
+  truckId: string;
+
+  @ApiProperty({ maxLength: 4000 })
+  @IsString()
+  @MaxLength(4000)
+  content: string;
+}
 
 export class BoardQueryDto {
   /** `my` — trucks I manage (default); `all` — every active truck of the company. */

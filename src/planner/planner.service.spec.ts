@@ -15,6 +15,8 @@ describe('PlannerService.board', () => {
     truck: Record<string, jest.Mock>;
     trip: Record<string, jest.Mock>;
     dayPlan: Record<string, jest.Mock>;
+    boardPin: Record<string, jest.Mock>;
+    truckMemo: Record<string, jest.Mock>;
     $queryRaw: jest.Mock;
   };
 
@@ -52,6 +54,12 @@ describe('PlannerService.board', () => {
       truck: { findMany: jest.fn().mockResolvedValue([]) },
       trip: { findFirst: jest.fn().mockResolvedValue(null) },
       dayPlan: { findMany: jest.fn().mockResolvedValue([]) },
+      truckMemo: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      boardPin: { findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const moduleRef = await Test.createTestingModule({
@@ -70,6 +78,27 @@ describe('PlannerService.board', () => {
     await service.board('me', 'all');
     const where = prisma.truck.findMany.mock.calls[0][0].where;
     expect(where).toEqual({ companyId: 'co', isActive: true });
+  });
+
+  it("carries the caller's own card places", async () => {
+    prisma.truck.findMany.mockResolvedValue([
+      {
+        id: 'a',
+        plate: 'A',
+        status: 'AVAILABLE',
+        manager: null,
+        currentDriver: null,
+        trips: [],
+      },
+    ]);
+    prisma.boardPin.findMany.mockResolvedValue([
+      { truckId: 'a', column: 'FREE', position: 3 },
+    ]);
+    const res = await service.board('me', 'all');
+    expect(prisma.boardPin.findMany.mock.calls[0][0].where).toEqual({
+      userId: 'me',
+    });
+    expect(res.trucks[0].pin).toEqual({ column: 'FREE', position: 3 });
   });
 
   it('returns nothing for a user without a company', async () => {
@@ -389,5 +418,109 @@ describe('PlannerService.calendar', () => {
     const res = await service.calendar('me', 'all', '2026-12-28', 7);
     expect(res.trips).toEqual([]);
     expect(prisma.trip.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('PlannerService.setCardOrder', () => {
+  let service: PlannerService;
+  let prisma: {
+    user: Record<string, jest.Mock>;
+    truck: Record<string, jest.Mock>;
+    boardPin: Record<string, jest.Mock>;
+    $transaction: jest.Mock;
+  };
+
+  beforeEach(async () => {
+    prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue({ companyId: 'co' }) },
+      truck: { count: jest.fn().mockResolvedValue(2) },
+      boardPin: {
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn(),
+        createMany: jest.fn(),
+      },
+      $transaction: jest.fn().mockResolvedValue([]),
+    };
+    const moduleRef = await Test.createTestingModule({
+      providers: [PlannerService, { provide: PrismaService, useValue: prisma }],
+    }).compile();
+    service = moduleRef.get(PlannerService);
+  });
+
+  it("saves the caller's order, keeping their trucks the list doesn't name below it", async () => {
+    prisma.boardPin.findMany.mockResolvedValue([{ truckId: 'hidden' }]);
+    await service.setCardOrder('me', 'FREE', ['b', 'a']);
+    expect(prisma.boardPin.deleteMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'me',
+        OR: [{ column: 'FREE' }, { truckId: { in: ['b', 'a'] } }],
+      },
+    });
+    const { data } = prisma.boardPin.createMany.mock.calls[0][0];
+    expect(
+      data.map((d: Record<string, unknown>) => [
+        d.userId,
+        d.truckId,
+        d.position,
+      ]),
+    ).toEqual([
+      ['me', 'b', 0],
+      ['me', 'a', 1],
+      ['me', 'hidden', 2],
+    ]);
+  });
+
+  it('an empty list goes back to the automatic order', async () => {
+    await service.setCardOrder('me', 'FREE', []);
+    expect(prisma.boardPin.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'me', column: 'FREE' },
+    });
+    expect(prisma.boardPin.createMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses another company's truck", async () => {
+    prisma.truck.count.mockResolvedValue(1);
+    await expect(
+      service.setCardOrder('me', 'FREE', ['a', 'foreign']),
+    ).rejects.toThrow(NotFoundException);
+    expect(prisma.truck.count).toHaveBeenCalledWith({
+      where: { id: { in: ['a', 'foreign'] }, companyId: 'co' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('PlannerService.saveTruckMemo', () => {
+  const prisma = {
+    user: { findUnique: jest.fn() },
+    truck: { findFirst: jest.fn() },
+    truckMemo: { upsert: jest.fn(), deleteMany: jest.fn() },
+  };
+  const service = new PlannerService(prisma as never);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue({ companyId: 'co' });
+    prisma.truck.findFirst.mockResolvedValue({ id: 't' });
+  });
+
+  it("keeps the note under the caller's own id; empty text removes it", async () => {
+    await service.saveTruckMemo('me', 't', 'Brakes');
+    expect(prisma.truckMemo.upsert.mock.calls[0][0]).toMatchObject({
+      where: { userId_truckId: { userId: 'me', truckId: 't' } },
+      update: { content: 'Brakes' },
+    });
+    await service.saveTruckMemo('me', 't', '  ');
+    expect(prisma.truckMemo.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'me', truckId: 't' },
+    });
+  });
+
+  it('refuses a truck of another company', async () => {
+    prisma.truck.findFirst.mockResolvedValue(null);
+    await expect(service.saveTruckMemo('me', 't', 'x')).rejects.toThrow(
+      'errors.truckNotFound',
+    );
+    expect(prisma.truckMemo.upsert).not.toHaveBeenCalled();
   });
 });

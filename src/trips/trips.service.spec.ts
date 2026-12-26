@@ -70,6 +70,7 @@ describe('TripsService', () => {
       // Власність на машини міняється однією транзакцією зі списку промісів.
       $transaction: jest.fn().mockResolvedValue([]),
       tripStop: {
+        update: jest.fn((a: unknown) => a),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         createMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
@@ -1177,6 +1178,61 @@ describe('TripsService', () => {
         service.restore('t1', 'c1', { id: 'm1', role: 'MANAGER' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(prisma.trip.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('shiftDates', () => {
+    const open = {
+      title: 'A → B',
+      orderNumber: null,
+      status: 'ASSIGNED',
+      companyId: 'c1',
+      driverId: 'd1',
+      managerId: 'm1',
+      truck: { managerId: 'm2' },
+      statusEvents: [],
+      stops: [
+        {
+          id: 's1',
+          type: 'LOADING',
+          windowDate: '2026-12-20',
+          windowEndDate: null,
+        },
+        {
+          id: 's2',
+          type: 'UNLOADING',
+          windowDate: '2026-12-22',
+          windowEndDate: null,
+        },
+      ],
+    };
+
+    it('moves the stops, tells the clients and returns whom to write to', async () => {
+      prisma.trip.findFirst.mockResolvedValue(open);
+      const res = await service.shiftDates('t1', 'c1', 2, {
+        id: 'm1',
+        role: 'MANAGER',
+      });
+      expect(
+        prisma.tripStop.update.mock.calls.map((c) => c[0].data.windowDate),
+      ).toEqual(['2026-12-22', '2026-12-24']);
+      expect(res).toMatchObject({ driverId: 'd1', managerId: 'm1' });
+      expect(emit).toHaveBeenCalledWith('tripUpdated', { tripId: 't1' });
+    });
+
+    it("refuses another manager's trip, a delivered one and no company", async () => {
+      prisma.trip.findFirst.mockResolvedValue(open);
+      await expect(
+        service.shiftDates('t1', 'c1', 2, { id: 'x', role: 'MANAGER' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      prisma.trip.findFirst.mockResolvedValue({ ...open, status: 'DELIVERED' });
+      await expect(
+        service.shiftDates('t1', 'c1', 2, { id: 'm1', role: 'MANAGER' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.shiftDates('t1', null, 2, { id: 'm1', role: 'MANAGER' }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.tripStop.update).not.toHaveBeenCalled();
     });
   });
 });

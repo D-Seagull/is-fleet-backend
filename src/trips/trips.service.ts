@@ -20,6 +20,8 @@ import { fullName } from '../common/utils/full-name';
 import { t } from '../i18n/i18n';
 import { OPEN_TRIP_STATUSES, sortByProgress } from './trip-order';
 import { normaliseConditions } from './trip-conditions';
+import { shiftStops } from './shift-stops';
+import { wasLoaded } from '../planner/planner-board';
 import { pushTitle } from '../push/push-titles';
 import {
   assertTruckInCompany,
@@ -586,6 +588,81 @@ export class TripsService {
     });
     this.emitTripUpdated(id, companyId, existing.driverId);
     return updated;
+  }
+
+  /**
+   * Move the trip's dates by whole days (dragged along the planner calendar).
+   * A manager moves only their own trips or those of trucks they manage.
+   * Returns the moved stops: the client tells the driver about them in chat.
+   */
+  async shiftDates(
+    id: string,
+    companyId: string | null,
+    days: number,
+    actor: { id: string; role: string },
+  ) {
+    // Only ADMIN comes without a company (AdminInterceptor).
+    if (!companyId && actor.role !== 'ADMIN') {
+      throw new NotFoundException('errors.tripNotFound');
+    }
+    const trip = await this.prisma.trip.findFirst({
+      where: { id, deletedAt: null, ...(companyId ? { companyId } : {}) },
+      select: {
+        title: true,
+        orderNumber: true,
+        status: true,
+        companyId: true,
+        driverId: true,
+        managerId: true,
+        truck: { select: { managerId: true } },
+        stops: { orderBy: { order: 'asc' } },
+        statusEvents: {
+          where: { toStatus: { in: ['LOADED', 'ASSIGNED', 'ACCEPTED'] } },
+          select: { toStatus: true },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+    if (!trip) throw new NotFoundException('errors.tripNotFound');
+    if (
+      actor.role === 'MANAGER' &&
+      trip.managerId !== actor.id &&
+      trip.truck.managerId !== actor.id
+    ) {
+      throw new ForbiddenException('errors.forbidden');
+    }
+    const moved =
+      trip.status === 'DELIVERED'
+        ? null
+        : shiftStops(
+            trip.stops,
+            wasLoaded(trip.status, trip.statusEvents[0]?.toStatus),
+            days,
+          );
+    if (!moved) throw new BadRequestException('errors.tripDatesNotMovable');
+
+    await this.prisma.$transaction([
+      ...moved.map((s) =>
+        this.prisma.tripStop.update({
+          where: { id: s.id },
+          data: { windowDate: s.windowDate, windowEndDate: s.windowEndDate },
+        }),
+      ),
+      this.prisma.trip.update({
+        where: { id },
+        data: { updatedAt: new Date() },
+      }),
+    ]);
+    this.emitTripUpdated(id, trip.companyId, trip.driverId);
+    return {
+      id,
+      title: trip.title,
+      orderNumber: trip.orderNumber,
+      driverId: trip.driverId,
+      managerId: trip.managerId,
+      stops: moved,
+    };
   }
 
   /** Reassign a trip to a different driver (manager action).

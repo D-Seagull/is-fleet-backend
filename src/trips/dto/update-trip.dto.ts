@@ -10,6 +10,8 @@ import {
   IsInt,
   Matches,
   IsIn,
+  Max,
+  Min,
 } from 'class-validator';
 import { TripStatus } from '@prisma/client';
 import {
@@ -56,6 +58,14 @@ export class AssignTruckDto {
   @IsString()
   @IsNotEmpty()
   reassignToTruckId?: string;
+}
+
+/** The planner calendar: move the trip's dates by whole days. */
+export class ShiftTripDatesDto {
+  @IsInt()
+  @Min(-366)
+  @Max(366)
+  days: number;
 }
 
 export class UpdateStopDto {
