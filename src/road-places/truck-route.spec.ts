@@ -1,5 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import { AddressSearchService } from './address-search.service';
+import { readPostcode } from './postcode';
 import { simplify, type LatLng } from './geo';
 import { TruckRouteService } from './truck-route.service';
 
@@ -99,6 +100,76 @@ describe('AddressSearchService', () => {
       '/geocode/Graniczna%208%202%2C%20Wroclaw.json',
     );
     fetchMock.mockRestore();
+  });
+});
+
+describe('readPostcode', () => {
+  it.each([
+    ['55-040', '55-040', 'PL'],
+    ['PL 55-040', '55-040', 'PL'],
+    ['DE 55116', '55116', 'DE'],
+    ['d-55116', '55116', 'DE'],
+    ['LT-02189', '02189', 'LT'],
+    ['CZ 130 00', '130 00', 'CZ'],
+    ['8011 PB', '8011 PB', 'NL'],
+    ['NL 8011PB', '8011PB', 'NL'],
+    ['4450-718', '4450-718', 'PT'],
+    ['CT17 9TJ', 'CT17 9TJ', 'GB'],
+    ['GB-CT17', 'CT17', 'GB'],
+    ['E14 5AB', 'E14 5AB', 'GB'],
+    ['D02 X285', 'D02 X285', 'IE'],
+    ['55116', '55116', null],
+    ['1000', '1000', null],
+  ])('reads %s', (text, code, country) =>
+    expect(readPostcode(text)).toEqual({ code, country }),
+  );
+
+  it.each(['Wroclaw', 'Graniczna 8', '55-040 Kobierzyce', '12', 'RS 11000'])(
+    'leaves %s to the address search',
+    (text) => expect(readPostcode(text)).toBeNull(),
+  );
+});
+
+describe('postcode search', () => {
+  const search = new AddressSearchService({
+    get: () => 'k',
+  } as unknown as ConfigService);
+  const area = (postalCode: string, country: string) => ({
+    address: { freeformAddress: postalCode, country, postalCode },
+    position: { lat: 50, lon: 8 },
+  });
+  let fetchMock: jest.SpyInstance;
+  const answer = (...results: unknown[]) =>
+    (fetchMock = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(Response.json({ results })));
+  afterEach(() => fetchMock.mockRestore());
+
+  it('offers every country that has the same digits, not the neighbours', async () => {
+    answer(area('1000', 'BE'), area('LV-1000', 'LV'), area('1001', 'PT'));
+    expect((await search.find('1000')).map((f) => f.label)).toEqual([
+      '1000, BE',
+      'LV-1000, LV',
+    ]);
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      'entityTypeSet=PostalCodeArea',
+    );
+  });
+
+  it('asks only the country that was named', async () => {
+    answer(area('55-040', 'PL'));
+    expect(await search.find('PL 55-040')).toHaveLength(1);
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      '/55-040.json?limit=1&countrySet=PL&',
+    );
+  });
+
+  it('takes the area of a full British code, refuses a wrong Polish one', async () => {
+    answer(area('CT17', 'GB'));
+    expect(await search.find('CT17 9TJ')).toHaveLength(1);
+    fetchMock.mockRestore();
+    answer(area('99-300', 'PL'));
+    expect(await search.find('99-999')).toEqual([]);
   });
 });
 
