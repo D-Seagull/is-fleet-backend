@@ -8,10 +8,14 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { SavePlaceDto, UpdatePlaceDto } from './dto/save-place.dto';
 import { kmBetween } from './geo';
-import { parsePosition, resolveShortLink, shortLink } from './position';
+import { findPosition, parsePosition } from './position';
 
 /** Closer than this to a saved one = the same place. */
 const SAME_KM = 0.1;
+
+/** undefined = leave as it is. */
+const noteOf = (note?: string | null) =>
+  note === undefined ? undefined : note?.trim() || null;
 
 /** The company's own parkings and industrial zones: people confirmed these. */
 @Injectable()
@@ -33,10 +37,7 @@ export class SavedPlacesService {
    */
   async save(userId: string, dto: SavePlaceDto) {
     const companyId = await this.companyOf(userId);
-    const link = shortLink(dto.position);
-    const at =
-      parsePosition(dto.position) ??
-      (link ? await resolveShortLink(link) : null);
+    const at = await findPosition(dto.position);
     if (!at) throw new BadRequestException('errors.badRequest');
 
     const kind = dto.kind ?? 'PARKING';
@@ -64,6 +65,7 @@ export class SavedPlacesService {
       kind,
       fee: dto.fee ?? null,
       guarded: dto.guarded ?? false,
+      note: noteOf(dto.note),
     };
     try {
       return {
@@ -89,7 +91,12 @@ export class SavedPlacesService {
     const companyId = await this.companyOf(userId);
     const { count } = await this.prisma.savedParking.updateMany({
       where: { id, companyId },
-      data: { kind: dto.kind, fee: dto.fee, guarded: dto.guarded },
+      data: {
+        kind: dto.kind,
+        fee: dto.fee,
+        guarded: dto.guarded,
+        note: noteOf(dto.note),
+      },
     });
     if (!count) throw new NotFoundException('errors.notFound');
     return this.prisma.savedParking.findUnique({ where: { id } });

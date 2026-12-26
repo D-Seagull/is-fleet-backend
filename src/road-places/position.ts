@@ -74,3 +74,9 @@ export async function resolveShortLink(url: string): Promise<LatLng | null> {
     return null;
   }
 }
+
+/** Coordinates in anything a person pastes, a short Google link included. */
+export async function findPosition(text: string): Promise<LatLng | null> {
+  const link = shortLink(text);
+  return parsePosition(text) ?? (link ? resolveShortLink(link) : null);
+}

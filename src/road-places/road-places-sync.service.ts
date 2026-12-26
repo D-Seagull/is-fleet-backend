@@ -11,10 +11,10 @@ import {
   type RoadPlaceRow,
 } from './osm';
 
-/** Europe without Russia and Belarus; the main ones first. */
+/** Europe without Russia, Belarus and Serbia (not needed); the main ones first. */
 export const ROAD_PLACE_COUNTRIES = (
   'PL DE CZ NL BE AT LT FR GB IE LU CH IT ES PT DK SE NO FI EE LV ' +
-  'SK HU SI HR RO BG GR RS BA ME MK AL UA MD'
+  'SK HU SI HR RO BG GR BA ME MK AL UA MD'
 ).split(' ');
 
 const DEFAULT_OVERPASS_URLS =

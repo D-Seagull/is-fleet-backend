@@ -1,4 +1,5 @@
 import type { ConfigService } from '@nestjs/config';
+import { AddressSearchService } from './address-search.service';
 import { simplify, type LatLng } from './geo';
 import { TruckRouteService } from './truck-route.service';
 
@@ -21,6 +22,7 @@ describe('TruckRouteService', () => {
 
   it('asks for a truck and joins the legs', async () => {
     const leg = (...p: LatLng[]) => ({
+      summary: { lengthInMeters: 256_200, travelTimeInSeconds: 11_400 },
       points: p.map(([latitude, longitude]) => ({ latitude, longitude })),
     });
     fetchMock.mockResolvedValue(
@@ -34,13 +36,35 @@ describe('TruckRouteService', () => {
       }),
     );
     const got = await service('k').route(STOPS);
-    expect(got).toMatchObject({ km: 512, minutes: 380 });
+    expect(got).toMatchObject({
+      km: 512,
+      minutes: 380,
+      legs: [
+        { km: 256, minutes: 190 },
+        { km: 256, minutes: 190 },
+      ],
+    });
     expect(got?.line[0]).toEqual(STOPS[0]);
     expect(got?.line.at(-1)).toEqual(STOPS[1]);
     const url = new URL(fetchMock.mock.calls[0][0] as string);
     expect(url.pathname).toContain('52.41,16.93:52.37,9.73');
     expect(url.searchParams.get('travelMode')).toBe('truck');
-    expect(url.searchParams.get('vehicleHeight')).toBe('4.0');
+    expect(url.searchParams.get('vehicleHeight')).toBe('4');
+    expect(url.searchParams.get('vehicleWeight')).toBe('40000');
+    expect(url.searchParams.has('avoid')).toBe(false);
+  });
+
+  it("asks with the truck's own size and roads to avoid", async () => {
+    fetchMock.mockResolvedValue(Response.json({ routes: [] }));
+    await service('k').route(STOPS, {
+      height: 2.8,
+      weight: 7.49,
+      avoidFerries: true,
+    });
+    const { searchParams } = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(searchParams.get('vehicleHeight')).toBe('2.8');
+    expect(searchParams.get('vehicleWeight')).toBe('7490');
+    expect(searchParams.getAll('avoid')).toEqual(['ferries']);
   });
 
   it('gives up quietly when TomTom refuses or is down', async () => {
@@ -48,6 +72,33 @@ describe('TruckRouteService', () => {
     expect(await service('k').route(STOPS)).toBeNull();
     fetchMock.mockRejectedValueOnce(new Error('down'));
     expect(await service('k').route(STOPS)).toBeNull();
+  });
+});
+
+describe('AddressSearchService', () => {
+  const search = (key?: string) =>
+    new AddressSearchService({ get: () => key } as unknown as ConfigService);
+
+  it('gives labels and positions, nothing without a key', async () => {
+    expect(await search().find('Wroclaw')).toEqual([]);
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
+      Response.json({
+        results: [
+          {
+            address: { freeformAddress: 'Graniczna 8, Wroclaw', country: 'PL' },
+            position: { lat: 51.1, lon: 16.9 },
+          },
+          { address: {} },
+        ],
+      }),
+    );
+    expect(await search('k').find('Graniczna 8/2, Wroclaw')).toEqual([
+      { label: 'Graniczna 8, Wroclaw, PL', at: [51.1, 16.9] },
+    ]);
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      '/geocode/Graniczna%208%202%2C%20Wroclaw.json',
+    );
+    fetchMock.mockRestore();
   });
 });
 

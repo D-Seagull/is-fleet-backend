@@ -20,9 +20,15 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { AlongRouteDto } from './dto/along-route.dto';
-import { SavePlaceDto, UpdatePlaceDto } from './dto/save-place.dto';
+import {
+  PositionDto,
+  SavePlaceDto,
+  UpdatePlaceDto,
+} from './dto/save-place.dto';
+import { findPosition } from './position';
 import { RoadPlacesService } from './road-places.service';
-import { TruckRouteDto } from './dto/truck-route.dto';
+import { AddressSearchService } from './address-search.service';
+import { AddressSearchDto, TruckRouteDto } from './dto/truck-route.dto';
 import { TruckRouteService } from './truck-route.service';
 import { SatelliteService } from './satellite.service';
 import { SavedPlacesService } from './saved-places.service';
@@ -37,6 +43,7 @@ export class RoadPlacesController {
     private saved: SavedPlacesService,
     private routes: TruckRouteService,
     private satellite: SatelliteService,
+    private addresses: AddressSearchService,
   ) {}
 
   /** Truck parkings, rest areas and industrial zones near a route. */
@@ -51,8 +58,24 @@ export class RoadPlacesController {
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @Post('route')
   @HttpCode(200)
-  async route(@Body() dto: TruckRouteDto) {
-    return { route: await this.routes.route(dto.points) };
+  async route(@Body() { points, ...options }: TruckRouteDto) {
+    return { route: await this.routes.route(points, options) };
+  }
+
+  /** Addresses that match the text, best first. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Post('address')
+  @HttpCode(200)
+  async address(@Body() dto: AddressSearchDto) {
+    return { found: await this.addresses.find(dto.text) };
+  }
+
+  /** Where a pasted text or Google Maps link points; `at: null` = nowhere. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Post('position')
+  @HttpCode(200)
+  async position(@Body() dto: PositionDto) {
+    return { at: await findPosition(dto.position) };
   }
 
   /** One satellite picture of the map (a screen takes dozens, hence no limit). */

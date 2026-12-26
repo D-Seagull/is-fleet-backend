@@ -410,6 +410,8 @@ model SavedParking {
   kind        String   @default("PARKING")
   /// null = not known
   fee         Boolean?
+  /// A comment for the whole company.
+  note        String?
   createdById String
   createdAt   DateTime @default(now())
 

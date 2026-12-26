@@ -26,6 +26,21 @@ export class UpdatePlaceDto {
   @IsOptional()
   @IsBoolean()
   guarded?: boolean;
+
+  /** A comment for the whole company; empty or null = none. */
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string | null;
+}
+
+export class PositionDto {
+  /** Coordinates, or a Google Maps link as the phone shares it. */
+  @ApiProperty({ example: '48.74, 7.36' })
+  @IsString()
+  @MaxLength(2000)
+  position: string;
 }
 
 export class SavePlaceDto extends UpdatePlaceDto {

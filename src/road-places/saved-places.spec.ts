@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
-import { parsePosition, shortLink } from './position';
+import { findPosition, parsePosition, shortLink } from './position';
 import { SavedPlacesService } from './saved-places.service';
 
 describe('parsePosition', () => {
@@ -42,6 +42,26 @@ describe('shortLink', () => {
   });
 });
 
+describe('findPosition', () => {
+  const fetchMock = jest.spyOn(global, 'fetch');
+  afterAll(() => fetchMock.mockRestore());
+
+  it('asks Google only about a short link', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://www.google.com/maps?q=48.74,7.36' },
+      }),
+    );
+    expect(await findPosition('48.74, 7.36')).toEqual([48.74, 7.36]);
+    expect(await findPosition('Saverne')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await findPosition('https://maps.app.goo.gl/abc')).toEqual([
+      48.74, 7.36,
+    ]);
+  });
+});
+
 describe('SavedPlacesService', () => {
   const existing = {
     id: 's1',
@@ -56,6 +76,7 @@ describe('SavedPlacesService', () => {
         findMany: jest.fn().mockResolvedValue([existing]),
         create: jest.fn(({ data }: { data: object }) => Promise.resolve(data)),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findUnique: jest.fn().mockResolvedValue(existing),
       },
     };
     return {
@@ -109,6 +130,23 @@ describe('SavedPlacesService', () => {
     expect(a.parking.name).toBe('TIR (50.100, 8.200)');
     const b = await service.save('m', { position: '50.1, 8.2' });
     expect(b.parking.name).toBe('P (50.100, 8.200)');
+  });
+
+  it('keeps the comment, an empty one clears it, none leaves it', async () => {
+    const { service, prisma } = setup();
+    const { parking } = await service.save('driver', {
+      position: '50.1, 8.2',
+      note: '  narrow entrance ',
+    });
+    expect(parking.note).toBe('narrow entrance');
+
+    prisma.savedParking.updateMany.mockResolvedValue({ count: 1 });
+    await service.update('m', 's1', { note: ' ' });
+    await service.update('m', 's1', { fee: false });
+    const data = prisma.savedParking.updateMany.mock.calls.map(
+      ([q]: [{ data: { note?: string | null } }]) => q.data.note,
+    );
+    expect(data).toEqual([null, undefined]);
   });
 
   it("does not update another company's place", async () => {
