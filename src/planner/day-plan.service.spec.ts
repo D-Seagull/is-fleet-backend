@@ -75,6 +75,27 @@ describe('DayPlanService', () => {
     expect(arg.update).toMatchObject({ updatedById: 'me' });
   });
 
+  it('keeps several parkings: the first filled one is the main one', async () => {
+    asRole('ADMIN');
+    await service.save('me', {
+      ...dto,
+      parkingName: ' ',
+      parkingGuarded: true,
+      moreParkings: [
+        { name: ' Saverne ', guarded: true },
+        { name: '', coords: '  ' },
+        { coords: '48.7, 7.3' },
+      ],
+    });
+    expect(prisma.dayPlan.upsert.mock.calls[0][0].update).toMatchObject({
+      parkingName: 'Saverne',
+      parkingGuarded: true,
+      moreParkings: [
+        { name: null, address: null, coords: '48.7, 7.3', guarded: false },
+      ],
+    });
+  });
+
   it("refuses a manager planning another manager's truck, but lets them read it", async () => {
     asRole('MANAGER');
     await expect(service.save('me', dto)).rejects.toBeInstanceOf(
@@ -102,7 +123,7 @@ describe('DayPlanService', () => {
     // A hand-made "Запланована" mark is emptied, not lost.
     expect(prisma.dayPlan.updateMany.mock.calls[0][0]).toMatchObject({
       where: { sentAt: null, scheduled: true },
-      data: { info: null, parkingName: null },
+      data: { info: null, parkingName: null, moreParkings: [] },
     });
 
     prisma.dayPlan.count.mockResolvedValue(1);

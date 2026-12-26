@@ -366,6 +366,9 @@ model DayPlan {
   parkingAddress String?
   parkingCoords  String?
   parkingGuarded Boolean   @default(false)
+  /// Other parkings to choose from, after the one above:
+  /// [{ name, address, coords, guarded }].
+  moreParkings   Json      @default("[]")
   /// Start again after a rest of this many hours (9 / 11 / 24 / 45).
   pauseHours     Int?
   /// Planned arrival "HH:mm" at `arrivalStopId` (a stop of the current trip;

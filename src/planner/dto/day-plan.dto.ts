@@ -1,5 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -8,6 +11,7 @@ import {
   IsUUID,
   Matches,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -22,6 +26,32 @@ export class DayPlanQueryDto {
   @ApiProperty({ example: '2026-12-20' })
   @Matches(DATE)
   date: string;
+}
+
+/** One more parking the driver can choose. */
+export class ParkingOptionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  address?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  coords?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  guarded?: boolean;
 }
 
 /** Save (create or replace) the plan of one truck for one day. */
@@ -56,6 +86,15 @@ export class SaveDayPlanDto {
   @IsOptional()
   @IsBoolean()
   parkingGuarded?: boolean;
+
+  /** Parkings to choose from besides the first one. */
+  @ApiPropertyOptional({ type: [ParkingOptionDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @ValidateNested({ each: true })
+  @Type(() => ParkingOptionDto)
+  moreParkings?: ParkingOptionDto[];
 
   @ApiPropertyOptional({ enum: PAUSE_HOURS })
   @IsOptional()

@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { parseAlarmTime } from '../alarms/alarm-time';
 import type {
   MarkDayPlanSentDto,
+  ParkingOptionDto,
   SaveDayPlanDto,
   SaveParkingDto,
 } from './dto/day-plan.dto';
@@ -31,6 +32,17 @@ const EMPTY_PLAN = {
   info: null,
   alarmAt: null,
 };
+
+/** Parking options with a name, address or coordinates, trimmed. */
+const filledParkings = (list: ParkingOptionDto[]) =>
+  list
+    .map((p) => ({
+      name: trimOrNull(p.name),
+      address: trimOrNull(p.address),
+      coords: trimOrNull(p.coords),
+      guarded: p.guarded ?? false,
+    }))
+    .filter((p) => p.name || p.address || p.coords);
 
 /** Sent, or a draft with something in it — not a bare "Запланована" mark. */
 export const HAS_PLAN: Prisma.DayPlanWhereInput = {
@@ -86,11 +98,23 @@ export class DayPlanService {
 
   async save(userId: string, dto: SaveDayPlanDto) {
     const { companyId } = await this.truckFor(userId, dto.truckId, true);
+    // The first filled option always takes the plan's own parking fields, so
+    // "has a parking" stays a question about those (HAS_PLAN).
+    const [first, ...more] = filledParkings([
+      {
+        name: dto.parkingName,
+        address: dto.parkingAddress,
+        coords: dto.parkingCoords,
+        guarded: dto.parkingGuarded,
+      },
+      ...(dto.moreParkings ?? []),
+    ]);
     const fields = {
-      parkingName: trimOrNull(dto.parkingName),
-      parkingAddress: trimOrNull(dto.parkingAddress),
-      parkingCoords: trimOrNull(dto.parkingCoords),
-      parkingGuarded: dto.parkingGuarded ?? false,
+      parkingName: first?.name ?? null,
+      parkingAddress: first?.address ?? null,
+      parkingCoords: first?.coords ?? null,
+      parkingGuarded: first?.guarded ?? false,
+      moreParkings: more,
       pauseHours: dto.pauseHours ?? null,
       arrivalTime: dto.arrivalTime ?? null,
       arrivalStopId: dto.arrivalStopId ?? null,
@@ -122,7 +146,7 @@ export class DayPlanService {
     const [, , left] = await this.prisma.$transaction([
       this.prisma.dayPlan.updateMany({
         where: { ...draft, scheduled: true },
-        data: { ...EMPTY_PLAN, updatedById: userId },
+        data: { ...EMPTY_PLAN, moreParkings: [], updatedById: userId },
       }),
       this.prisma.dayPlan.deleteMany({
         where: { ...draft, OR: [{ scheduled: null }, { scheduled: false }] },
