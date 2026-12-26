@@ -11,6 +11,8 @@ import {
 import { AdminService } from './admin.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateBillingDto } from './dto/update-billing.dto';
+import { HardDeleteCompanyDto } from './dto/hard-delete-company.dto';
+import { CompanyPurgeService } from './company-purge.service';
 import { JwtGuard } from '../auth/guards/jwt.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -22,7 +24,10 @@ import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 @UseGuards(JwtGuard, RolesGuard)
 @Controller('admin')
 export class AdminController {
-  constructor(private adminService: AdminService) {}
+  constructor(
+    private adminService: AdminService,
+    private purge: CompanyPurgeService,
+  ) {}
 
   @Roles('ADMIN')
   @Post('companies')
@@ -57,7 +62,10 @@ export class AdminController {
   @Roles('ADMIN')
   @Get('companies/:id/usage')
   getCompanyUsage(@Param('id') id: string, @Query('days') days?: string) {
-    return this.adminService.getCompanyUsage(id, days ? Number(days) || 30 : 30);
+    return this.adminService.getCompanyUsage(
+      id,
+      days ? Number(days) || 30 : 30,
+    );
   }
 
   @Roles('ADMIN')
@@ -97,10 +105,7 @@ export class AdminController {
 
   @Roles('ADMIN')
   @Get('companies/:id')
-  findCompanyById(
-    @Param('id') id: string,
-    @GetUser('id') adminId: string,
-  ) {
+  findCompanyById(@Param('id') id: string, @GetUser('id') adminId: string) {
     return this.adminService.findCompanyById(id, adminId);
   }
 
@@ -120,5 +125,23 @@ export class AdminController {
   @Post('companies/:id/resend-invite')
   resendInvite(@Param('id') id: string, @Body('email') email: string) {
     return this.adminService.resendInvite(id, email);
+  }
+
+  /** Dry run of the hard delete: what would go and what blocks it. */
+  @Roles('ADMIN')
+  @Get('companies/:id/delete-preview')
+  deletePreview(@Param('id') id: string, @GetUser('id') adminId: string) {
+    return this.purge.preview(id, adminId);
+  }
+
+  /** Irreversible: removes a deactivated (demo) company from the database. */
+  @Roles('ADMIN')
+  @Post('companies/:id/hard-delete')
+  hardDelete(
+    @Param('id') id: string,
+    @Body() dto: HardDeleteCompanyDto,
+    @GetUser('id') adminId: string,
+  ) {
+    return this.purge.hardDelete(id, adminId, dto.confirmName);
   }
 }
