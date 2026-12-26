@@ -1539,9 +1539,29 @@ describe('AuthService', () => {
       await service.register(dto as never);
       expect(tx.company.updateMany).toHaveBeenCalledWith({
         where: { id: 'c1', inviteToken: 'tok' },
-        data: { inviteToken: null, inviteExpiry: null },
+        data: { inviteToken: null, inviteExpiry: null, inviteEmail: null },
       });
       expect(tx.user.create).toHaveBeenCalled();
+    });
+
+    it('signs up with the address the invite went to, not the one in the request', async () => {
+      prisma.company.findFirst.mockResolvedValue({
+        id: 'c1',
+        users: [],
+        inviteEmail: 'invited@acme.eu',
+      });
+      await service.register({ ...dto, email: 'other@x.eu' } as never);
+      expect(tx.user.create.mock.calls[0][0].data.email).toBe('invited@acme.eu');
+    });
+
+    it('takes the typed address on links sent before it was stored', async () => {
+      prisma.company.findFirst.mockResolvedValue({
+        id: 'c1',
+        users: [],
+        inviteEmail: null,
+      });
+      await service.register(dto as never);
+      expect(tx.user.create.mock.calls[0][0].data.email).toBe(dto.email);
     });
 
     it('refuses a second sign-up that lost the race for the link', async () => {

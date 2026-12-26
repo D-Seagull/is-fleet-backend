@@ -46,6 +46,15 @@ export class TripFinanceDto {
   @Min(0)
   @Max(9_999_999_999)
   tolls?: number | null;
+
+  /** What the client pays (subcontracted trips). Left out = unchanged, so
+   *  clients that don't know the field never wipe it. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(9_999_999_999)
+  salePrice?: number | null;
 }
 
 const SELECT = {
@@ -54,6 +63,7 @@ const SELECT = {
   loadedKm: true,
   emptyKm: true,
   tolls: true,
+  salePrice: true,
   updatedAt: true,
 } as const;
 
@@ -84,6 +94,7 @@ export class TripFinanceService {
       loadedKm: dto.loadedKm ?? null,
       emptyKm: dto.emptyKm ?? null,
       tolls: dto.tolls ?? null,
+      ...(dto.salePrice !== undefined && { salePrice: dto.salePrice }),
       updatedById: requester.id,
     };
     const row = await this.prisma.tripFinance.upsert({
@@ -102,5 +113,6 @@ function toJson(row: Row) {
     ...row,
     freightRate: row.freightRate === null ? null : Number(row.freightRate),
     tolls: row.tolls === null ? null : Number(row.tolls),
+    salePrice: row.salePrice === null ? null : Number(row.salePrice),
   };
 }

@@ -40,6 +40,7 @@ export class AdminService {
         name: dto.name,
         inviteToken,
         inviteExpiry,
+        inviteEmail: dto.email,
       },
     });
 
@@ -873,7 +874,7 @@ export class AdminService {
     inviteExpiry.setDate(inviteExpiry.getDate() + 7);
     const company = await this.prisma.company.update({
       where: { id },
-      data: { inviteToken: uuidv4(), inviteExpiry },
+      data: { inviteToken: uuidv4(), inviteExpiry, inviteEmail: email },
     });
 
     // Must match the public register route (route group `(auth)` is NOT in the

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normaliseConditions, TRIP_CONDITIONS } from '../trips/trip-conditions';
 
 /**
  * What the model returns for one transport order: a DRAFT for the new-trip
@@ -10,8 +11,8 @@ import { z } from 'zod';
  * `normaliseDraft` below enforces the formats CreateTripDto accepts.
  */
 export const OrderStopSchema = z.object({
-  type: z.enum(['LOADING', 'UNLOADING', 'WAYPOINT']),
-  /** Label of a WAYPOINT (e.g. customs); null for loading / unloading. */
+  type: z.enum(['LOADING', 'UNLOADING', 'WAYPOINT', 'CROSSING']),
+  /** Label of a WAYPOINT (e.g. customs) or the kind of CROSSING (ferry…); null for loading / unloading. */
   name: z.string().nullable(),
   /** One line: company, street, postcode city, country — as written. */
   address: z.string().nullable(),
@@ -59,6 +60,8 @@ export const OrderDraftSchema = z.object({
   orderNumber: z.string().nullable(),
   /** Cargo + instructions for the driver. Never prices or payment terms. */
   notes: z.string().nullable(),
+  /** Trip conditions the order states (TRIP_CONDITIONS keys). */
+  conditions: z.array(z.enum(TRIP_CONDITIONS)),
   /** Stops in route order. */
   stops: z.array(OrderStopSchema),
   finance: OrderFinanceSchema,
@@ -127,7 +130,8 @@ export function normaliseDraft(raw: OrderDraft): OrderDraft {
     const reviewNote = clean(s.reviewNote);
     return {
       type: s.type,
-      name: s.type === 'WAYPOINT' ? clean(s.name) : null,
+      name:
+        s.type === 'WAYPOINT' || s.type === 'CROSSING' ? clean(s.name) : null,
       address: clean(s.address),
       ref: clean(s.ref),
       windowDate,
@@ -141,6 +145,7 @@ export function normaliseDraft(raw: OrderDraft): OrderDraft {
   return {
     orderNumber: clean(raw.orderNumber),
     notes: clean(raw.notes),
+    conditions: normaliseConditions(raw.conditions),
     stops,
     finance: normaliseFinance(raw.finance),
     warnings: raw.warnings.map((w) => w.trim()).filter(Boolean),

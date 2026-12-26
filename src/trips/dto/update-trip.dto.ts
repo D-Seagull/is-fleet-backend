@@ -9,8 +9,17 @@ import {
   IsString,
   IsInt,
   Matches,
+  IsIn,
+  Max,
+  Min,
 } from 'class-validator';
 import { TripStatus } from '@prisma/client';
+import {
+  STOP_TYPES,
+  TRIP_CONDITIONS,
+  type StopTypeKey,
+  type TripCondition,
+} from '../trip-conditions';
 import { Transform, Type } from 'class-transformer';
 import { trimOrderNumber } from 'src/common/utils/order-number';
 
@@ -51,9 +60,17 @@ export class AssignTruckDto {
   reassignToTruckId?: string;
 }
 
+/** The planner calendar: move the trip's dates by whole days. */
+export class ShiftTripDatesDto {
+  @IsInt()
+  @Min(-366)
+  @Max(366)
+  days: number;
+}
+
 export class UpdateStopDto {
-  @IsEnum(['LOADING', 'UNLOADING', 'WAYPOINT'])
-  type: 'LOADING' | 'UNLOADING' | 'WAYPOINT';
+  @IsIn(STOP_TYPES)
+  type: StopTypeKey;
 
   @IsInt()
   @IsOptional()
@@ -87,12 +104,23 @@ export class UpdateStopDto {
   @IsOptional()
   @Matches(/^\d{2}:\d{2}$/)
   windowEnd?: string;
+
+  // Кінцева дата, коли вікно йде через ніч (паркінг); без неї — той самий день.
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  windowEndDate?: string;
 }
 
 export class UpdateTripDto {
   @IsEnum(TripStatus)
   @IsOptional()
   status?: TripStatus;
+
+  /** With status ON_SITE: at unloading (true) or at loading (false). Older
+   *  apps don't send it — the server works it out. */
+  @IsBoolean()
+  @IsOptional()
+  atUnloading?: boolean;
 
   @IsString()
   @IsOptional()
@@ -101,6 +129,12 @@ export class UpdateTripDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  // Умови рейсу (ADR, TEMPERATURE …) — ключі з TRIP_CONDITIONS.
+  @IsArray()
+  @IsIn(TRIP_CONDITIONS, { each: true })
+  @IsOptional()
+  conditions?: TripCondition[];
 
   @Transform(trimOrderNumber)
   @IsString()

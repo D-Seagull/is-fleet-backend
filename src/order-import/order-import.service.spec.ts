@@ -74,6 +74,7 @@ describe('OrderImportService switches', () => {
 const draft = {
   orderNumber: null,
   notes: null,
+  conditions: [],
   stops: [],
   finance: {
     freightRate: null,

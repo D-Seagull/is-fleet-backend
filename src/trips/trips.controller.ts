@@ -17,6 +17,7 @@ import {
   AssignTripDto,
   AssignTruckDto,
   DepartAnswerDto,
+  ShiftTripDatesDto,
   UpdateTripDto,
 } from './dto/update-trip.dto';
 import { JwtGuard } from '../auth/guards/jwt.guard';
@@ -135,6 +136,22 @@ export class TripsController {
     @Body() dto: UpdateTripDto,
   ) {
     return this.tripsService.updateInfo(id, companyId, dto);
+  }
+
+  /** Move the trip's dates by whole days (the planner calendar). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Patch(':id/shift-dates')
+  shiftDates(
+    @Param('id') id: string,
+    @GetUser('companyId') companyId: string | null,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: string,
+    @Body() dto: ShiftTripDatesDto,
+  ) {
+    return this.tripsService.shiftDates(id, companyId, dto.days, {
+      id: userId,
+      role,
+    });
   }
 
   /** Reassign an existing trip to a different driver. */

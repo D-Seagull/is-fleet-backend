@@ -198,7 +198,7 @@ export class AuthService {
     const user = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.company.updateMany({
         where: { id: company.id, inviteToken: dto.inviteToken },
-        data: { inviteToken: null, inviteExpiry: null },
+        data: { inviteToken: null, inviteExpiry: null, inviteEmail: null },
       });
       if (claimed.count === 0)
         throw new BadRequestException('errors.invalidOrExpiredToken');
@@ -207,7 +207,8 @@ export class AuthService {
         data: {
           firstName: dto.firstName.trim(),
           lastName: dto.lastName?.trim() || null,
-          email: dto.email,
+          // The address the invite went to, whatever the request says
+          email: company.inviteEmail ?? dto.email,
           password: hash,
           role: 'TEAMLEAD',
           companyId: company.id,
@@ -571,6 +572,7 @@ export class AuthService {
         type: 'user',
         role: user.role,
         companyName: user.company.name,
+        email: user.email,
         isFirstUser: false,
       };
     }
@@ -589,6 +591,7 @@ export class AuthService {
       type: 'company',
       role: 'TEAMLEAD',
       companyName: company.name,
+      email: company.inviteEmail,
       isFirstUser: company.users.length === 0,
     };
   }
