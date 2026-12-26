@@ -403,12 +403,45 @@ model SavedParking {
   address     String?
   coords      String?
   guarded     Boolean  @default(false)
+  /// PARKING | INDUSTRIAL
+  kind        String   @default("PARKING")
+  /// null = not known
+  fee         Boolean?
   createdById String
   createdAt   DateTime @default(now())
 
   company Company @relation(fields: [companyId], references: [id])
 
   @@unique([companyId, name])
+}
+
+/// Our own copy of truck parkings, rest areas and industrial zones on the
+/// road, shared by all companies and refreshed by RoadPlacesSyncService.
+/// Kept apart from SavedParking: OSM rows are ODbL data ("© OpenStreetMap"),
+/// and a refresh replaces them, so nothing may point at these ids.
+model RoadPlace {
+  /// "<source>:<id there>", e.g. "OSM:way/123".
+  id           String   @id
+  source       String   @default("OSM")
+  /// PARKING (trucks allowed), REST_AREA (trucks not confirmed), INDUSTRIAL.
+  kind         String
+  /// ISO 3166-1 alpha-2.
+  country      String
+  lat          Float
+  lng          Float
+  name         String?
+  /// Truck places.
+  capacity     Int?
+  /// null = unknown.
+  fee          Boolean?
+  guarded      Boolean?
+  /// "toilets", "shower".
+  amenities    String[] @default([])
+  openingHours String?
+  syncedAt     DateTime @default(now())
+
+  @@index([kind, lat, lng])
+  @@index([source, country, kind])
 }
 
 enum TruckStatus {

@@ -1,0 +1,18 @@
+import { Module } from '@nestjs/common';
+import { RoadPlacesController } from './road-places.controller';
+import { RoadPlacesService } from './road-places.service';
+import { SavedPlacesService } from './saved-places.service';
+import { RoadPlacesSyncService } from './road-places-sync.service';
+
+import { TruckRouteService } from './truck-route.service';
+
+@Module({
+  controllers: [RoadPlacesController],
+  providers: [
+    RoadPlacesService,
+    RoadPlacesSyncService,
+    SavedPlacesService,
+    TruckRouteService,
+  ],
+})
+export class RoadPlacesModule {}
