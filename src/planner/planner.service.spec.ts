@@ -426,7 +426,9 @@ describe('PlannerService.calendar', () => {
       { truckId: 'B', date: '2026-12-29', sentAt: null },
     ]);
     const res = await service.calendar('me', 'all', '2026-12-28', 7);
-    const by = new Map(res.trips.map((t) => [t.id, t]));
+    const by = new Map(
+      res.trips.map((t): [string, { current: boolean }] => [t.id, t]),
+    );
     expect(by.get('c')).toMatchObject({ current: true, loaded: true });
     expect(by.get('q')).toMatchObject({ current: false, loaded: false });
     expect(by.get('d')?.current).toBe(false);
