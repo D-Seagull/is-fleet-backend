@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { MapNotesService } from './map-notes.service';
 import { RoadPlacesController } from './road-places.controller';
 import { RoadPlacesService } from './road-places.service';
 import { AddressSearchService } from './address-search.service';
@@ -11,6 +12,7 @@ import { TruckRouteService } from './truck-route.service';
 @Module({
   controllers: [RoadPlacesController],
   providers: [
+    MapNotesService,
     RoadPlacesService,
     RoadPlacesSyncService,
     SavedPlacesService,

@@ -166,6 +166,7 @@ model User {
   bugReports              BugReport[]
   boardPins               BoardPin[]
   truckMemos              TruckMemo[]
+  mapNotes                MapNote[]
 
   // Company directories: drivers / managers of one company (role filter).
   @@index([companyId, role])
@@ -354,6 +355,23 @@ model TruckMemo {
 
   @@id([userId, truckId, date])
   @@index([truckId])
+}
+
+/// What a dispatcher set by hand on the planner's map: only its author gets
+/// it. The trip and the truck themselves stay as they are.
+model MapNote {
+  userId    String
+  /// ROUTE (points and order of a trip), VEHICLE (sizes), POSITION (of a truck).
+  kind      String
+  /// Id of the trip (ROUTE) or the truck; "free" = a route without a truck.
+  /// No FK: a note about something deleted is never asked for again.
+  of        String
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind, of])
 }
 
 /// The dispatcher's plan for one truck on one day (planner "План на день"):

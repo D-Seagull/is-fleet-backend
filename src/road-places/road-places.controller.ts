@@ -8,6 +8,8 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
+  Query,
   StreamableFile,
   Res,
   UseGuards,
@@ -25,6 +27,13 @@ import {
   SavePlaceDto,
   UpdatePlaceDto,
 } from './dto/save-place.dto';
+import {
+  MapNotesQueryDto,
+  SavePositionNoteDto,
+  SaveRouteNoteDto,
+  SaveVehicleNoteDto,
+} from './dto/map-notes.dto';
+import { MapNotesService } from './map-notes.service';
 import { findPosition } from './position';
 import { RoadPlacesService } from './road-places.service';
 import { AddressSearchService } from './address-search.service';
@@ -44,6 +53,7 @@ export class RoadPlacesController {
     private routes: TruckRouteService,
     private satellite: SatelliteService,
     private addresses: AddressSearchService,
+    private notes: MapNotesService,
   ) {}
 
   /** Truck parkings, rest areas and industrial zones near a route. */
@@ -76,6 +86,40 @@ export class RoadPlacesController {
   @HttpCode(200)
   async position(@Body() dto: PositionDto) {
     return { at: await findPosition(dto.position) };
+  }
+
+  /** What I set by hand on the map for this trip and truck (nobody else sees it). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('map-notes')
+  mapNotes(@GetUser('id') userId: string, @Query() q: MapNotesQueryDto) {
+    return this.notes.get(userId, q.truck, q.trip);
+  }
+
+  /** The route changed by hand; nothing in it = back to the trip's own. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('map-notes/route')
+  saveRouteNote(@GetUser('id') userId: string, @Body() dto: SaveRouteNoteDto) {
+    return this.notes.saveRoute(userId, dto);
+  }
+
+  /** The sizes the truck's road is chosen for. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('map-notes/vehicle')
+  saveVehicleNote(
+    @GetUser('id') userId: string,
+    @Body() dto: SaveVehicleNoteDto,
+  ) {
+    return this.notes.saveVehicle(userId, dto);
+  }
+
+  /** Where the truck is now; `at: null` = forget it. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('map-notes/position')
+  savePositionNote(
+    @GetUser('id') userId: string,
+    @Body() dto: SavePositionNoteDto,
+  ) {
+    return this.notes.savePosition(userId, dto);
   }
 
   /** One satellite picture of the map (a screen takes dozens, hence no limit). */

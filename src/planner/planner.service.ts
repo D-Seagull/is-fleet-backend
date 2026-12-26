@@ -95,11 +95,14 @@ export class PlannerService {
           where: { id: tripId, companyId: me.companyId },
           select: {
             createdAt: true,
+            status: true,
+            atUnloading: true,
             statusEvents: {
               orderBy: { createdAt: 'asc' },
               select: {
                 fromStatus: true,
                 toStatus: true,
+                atUnloading: true,
                 actorId: true,
                 actorRole: true,
                 createdAt: true,
@@ -121,9 +124,19 @@ export class PlannerService {
     const name = new Map(actors.map((u) => [u.id, fullName(u)]));
     return {
       createdAt: trip.createdAt.toISOString(),
-      events: trip.statusEvents.map((e) => ({
+      events: trip.statusEvents.map((e, i, all) => ({
         from: e.fromStatus,
         to: e.toStatus,
+        /**
+         * On site: at the unloading place? Events older than this mark don't
+         * know (undefined: the history decides); the trip knows its own.
+         */
+        atUnloading:
+          e.toStatus !== 'ON_SITE'
+            ? undefined
+            : i === all.length - 1 && trip.status === 'ON_SITE'
+              ? trip.atUnloading
+              : e.atUnloading || undefined,
         at: e.createdAt.toISOString(),
         actorName: e.actorId ? (name.get(e.actorId) ?? null) : null,
         actorRole: e.actorRole,
@@ -185,6 +198,7 @@ export class PlannerService {
           truckId: true,
           title: true,
           status: true,
+          atUnloading: true,
           orderNumber: true,
           createdAt: true,
           stops: {
@@ -244,7 +258,11 @@ export class PlannerService {
         status: t.status,
         orderNumber: t.orderNumber,
         stops: t.stops,
-        loaded: wasLoaded(t.status, t.statusEvents?.[0]?.toStatus),
+        loaded: wasLoaded(
+          t.status,
+          t.statusEvents?.[0]?.toStatus,
+          t.atUnloading,
+        ),
         current: currentIds.has(t.id),
       })),
       plans: plans.map((p) => ({
@@ -339,6 +357,7 @@ export class PlannerService {
             id: true,
             title: true,
             status: true,
+            atUnloading: true,
             orderNumber: true,
             managerId: true,
             createdAt: true,
@@ -400,7 +419,11 @@ export class PlannerService {
       now,
       trucks: rows.map(({ truck, current, queued }) => {
         const loaded = current
-          ? wasLoaded(current.status, current.statusEvents?.[0]?.toStatus)
+          ? wasLoaded(
+              current.status,
+              current.statusEvents?.[0]?.toStatus,
+              current.atUnloading,
+            )
           : false;
         const column: BoardColumn = boardColumn(current?.status, loaded);
         const next = current
