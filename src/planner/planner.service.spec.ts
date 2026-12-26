@@ -332,6 +332,7 @@ describe('PlannerService.calendar', () => {
     trip: Record<string, jest.Mock>;
     tripStop: Record<string, jest.Mock>;
     dayPlan: Record<string, jest.Mock>;
+    truckMemo: Record<string, jest.Mock>;
   };
   const trip = (
     id: string,
@@ -358,6 +359,7 @@ describe('PlannerService.calendar', () => {
       trip: { findMany: jest.fn().mockResolvedValue([]) },
       tripStop: { findFirst: jest.fn().mockResolvedValue(null) },
       dayPlan: { findMany: jest.fn().mockResolvedValue([]) },
+      truckMemo: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const moduleRef = await Test.createTestingModule({
       providers: [PlannerService, { provide: PrismaService, useValue: prisma }],
@@ -398,6 +400,17 @@ describe('PlannerService.calendar', () => {
     expect(prisma.dayPlan.findMany.mock.calls[0][0].where.date).toEqual({
       gte: '2026-12-28',
       lte: '2027-01-03',
+    });
+  });
+
+  it("carries only the caller's own notes, by day", async () => {
+    const memo = { truckId: 'A', date: '2026-12-29', content: 'Call' };
+    prisma.truckMemo.findMany.mockResolvedValue([memo]);
+    const res = await service.calendar('me', 'my', '2026-12-28', 7);
+    expect(res.memos).toEqual([memo]);
+    expect(prisma.truckMemo.findMany.mock.calls[0][0].where).toMatchObject({
+      userId: 'me',
+      date: { gte: '2026-12-28', lte: '2027-01-03' },
     });
   });
 
@@ -516,22 +529,28 @@ describe('PlannerService.saveTruckMemo', () => {
   });
 
   it("keeps the note under the caller's own id; empty text removes it", async () => {
-    await service.saveTruckMemo('me', 't', 'Brakes');
+    await service.saveTruckMemo('me', 't', '2026-12-27', 'Brakes');
     expect(prisma.truckMemo.upsert.mock.calls[0][0]).toMatchObject({
-      where: { userId_truckId: { userId: 'me', truckId: 't' } },
+      where: {
+        userId_truckId_date: {
+          userId: 'me',
+          truckId: 't',
+          date: '2026-12-27',
+        },
+      },
       update: { content: 'Brakes' },
     });
-    await service.saveTruckMemo('me', 't', '  ');
+    await service.saveTruckMemo('me', 't', '2026-12-27', '  ');
     expect(prisma.truckMemo.deleteMany).toHaveBeenCalledWith({
-      where: { userId: 'me', truckId: 't' },
+      where: { userId: 'me', truckId: 't', date: '2026-12-27' },
     });
   });
 
   it('refuses a truck of another company', async () => {
     prisma.truck.findFirst.mockResolvedValue(null);
-    await expect(service.saveTruckMemo('me', 't', 'x')).rejects.toThrow(
-      'errors.truckNotFound',
-    );
+    await expect(
+      service.saveTruckMemo('me', 't', '2026-12-27', 'x'),
+    ).rejects.toThrow('errors.truckNotFound');
     expect(prisma.truckMemo.upsert).not.toHaveBeenCalled();
   });
 });

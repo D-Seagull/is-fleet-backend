@@ -336,18 +336,20 @@ model BoardPin {
   @@index([truckId])
 }
 
-/// A dispatcher's private note about a truck (planner "Нотатка"): only its
+/// A dispatcher's private note about a truck for one day (planner "Нотатка"): only its
 /// author ever gets it. The notes the whole company sees are TruckNote.
 model TruckMemo {
   userId    String
   truckId   String
+  /// "YYYY-MM-DD"
+  date      String
   content   String
   updatedAt DateTime @updatedAt
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   truck Truck @relation(fields: [truckId], references: [id], onDelete: Cascade)
 
-  @@id([userId, truckId])
+  @@id([userId, truckId, date])
   @@index([truckId])
 }
 

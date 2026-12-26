@@ -56,11 +56,23 @@ export class PlannerController {
     return this.planner.setCardOrder(userId, dto.column, dto.truckIds);
   }
 
-  /** My private note about a truck (nobody else sees it); empty = remove. */
+  /** My private note about a truck for a day ('' = none). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('truck-memo')
+  truckMemo(@GetUser('id') userId: string, @Query() q: DayPlanQueryDto) {
+    return this.planner.truckMemo(userId, q.truckId, q.date);
+  }
+
+  /** Write that note (nobody else sees it); empty = remove. */
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @Put('truck-memo')
   saveTruckMemo(@GetUser('id') userId: string, @Body() dto: SaveTruckMemoDto) {
-    return this.planner.saveTruckMemo(userId, dto.truckId, dto.content);
+    return this.planner.saveTruckMemo(
+      userId,
+      dto.truckId,
+      dto.date,
+      dto.content,
+    );
   }
 
   /** The calendar plan: trips by day and day-plan state, per truck. */

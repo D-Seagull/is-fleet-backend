@@ -163,7 +163,7 @@ export class PlannerService {
       ? addDays(from, days - 1)
       : await this.queueEnd(me.companyId, truckWhere, from);
     const inRange = { gte: from, lte: to };
-    const [trips, plans] = await Promise.all([
+    const [trips, plans, memos] = await Promise.all([
       this.prisma.trip.findMany({
         where: {
           companyId: me.companyId,
@@ -218,6 +218,10 @@ export class PlannerService {
         },
         select: { truckId: true, date: true, sentAt: true },
       }),
+      this.prisma.truckMemo.findMany({
+        where: { userId, truck: truckWhere, date: inRange },
+        select: { truckId: true, date: true, content: true },
+      }),
     ]);
 
     const openByTruck = new Map<string, typeof trips>();
@@ -248,6 +252,8 @@ export class PlannerService {
         date: p.date,
         sent: !!p.sentAt,
       })),
+      /** The caller's private notes. */
+      memos,
     };
   }
 
@@ -362,25 +368,19 @@ export class PlannerService {
       .filter((r) => r.current)
       .map((r) => r.current.id);
 
-    const [lastDelivery, tripMsgs, dmMsgs, plans, pins, memos] =
-      await Promise.all([
-        this.lastDeliveryByTruck(freeTruckIds),
-        this.lastTripMessages(userId, currentTripIds),
-        this.lastDirectMessages(userId, idleDriverIds),
-        this.planState(me.companyId, now.slice(0, 10)),
-        this.prisma.boardPin.findMany({
-          where: { userId },
-          select: { truckId: true, column: true, position: true },
-        }),
-        this.prisma.truckMemo.findMany({
-          where: { userId },
-          select: { truckId: true, content: true },
-        }),
-      ]);
+    const [lastDelivery, tripMsgs, dmMsgs, plans, pins] = await Promise.all([
+      this.lastDeliveryByTruck(freeTruckIds),
+      this.lastTripMessages(userId, currentTripIds),
+      this.lastDirectMessages(userId, idleDriverIds),
+      this.planState(me.companyId, now.slice(0, 10)),
+      this.prisma.boardPin.findMany({
+        where: { userId },
+        select: { truckId: true, column: true, position: true },
+      }),
+    ]);
     const pinOf = new Map(
       pins.map((p) => [p.truckId, { column: p.column, position: p.position }]),
     );
-    const memoOf = new Map(memos.map((m) => [m.truckId, m.content]));
     const names = await this.senderNames([
       ...[...tripMsgs.values(), ...dmMsgs.values()].map((m) => m.senderId),
     ]);
@@ -433,8 +433,6 @@ export class PlannerService {
           scheduled: plans.scheduled.has(truck.id),
           /** Placed by hand by the caller (counts only in that column). */
           pin: pinOf.get(truck.id) ?? null,
-          /** The caller's private note about the truck. */
-          memo: memoOf.get(truck.id) ?? null,
           lastDelivery: current ? null : (lastDelivery.get(truck.id) ?? null),
           lastMessage: current
             ? toMessage(tripMsgs.get(current.id))
@@ -446,8 +444,22 @@ export class PlannerService {
     };
   }
 
-  /** The caller's private note about a truck of their company; empty = remove. */
-  async saveTruckMemo(userId: string, truckId: string, content: string) {
+  /** The caller's private note about a truck for a day ('' = none). */
+  async truckMemo(userId: string, truckId: string, date: string) {
+    const memo = await this.prisma.truckMemo.findUnique({
+      where: { userId_truckId_date: { userId, truckId, date } },
+      select: { content: true },
+    });
+    return { content: memo?.content ?? '' };
+  }
+
+  /** Write the caller's note about a truck of their company; empty = remove. */
+  async saveTruckMemo(
+    userId: string,
+    truckId: string,
+    date: string,
+    content: string,
+  ) {
     const me = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { companyId: true },
@@ -460,11 +472,13 @@ export class PlannerService {
       }));
     if (!truck) throw new NotFoundException('errors.truckNotFound');
     if (!content.trim()) {
-      await this.prisma.truckMemo.deleteMany({ where: { userId, truckId } });
+      await this.prisma.truckMemo.deleteMany({
+        where: { userId, truckId, date },
+      });
     } else {
       await this.prisma.truckMemo.upsert({
-        where: { userId_truckId: { userId, truckId } },
-        create: { userId, truckId, content },
+        where: { userId_truckId_date: { userId, truckId, date } },
+        create: { userId, truckId, date, content },
         update: { content },
       });
     }

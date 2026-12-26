@@ -38,11 +38,15 @@ export class SetCardOrderDto {
   truckIds: string[];
 }
 
-/** The caller's private note about a truck; empty = remove it. */
+/** The caller's private note about a truck for one day; empty = remove it. */
 export class SaveTruckMemoDto {
   @ApiProperty()
   @IsUUID()
   truckId: string;
+
+  @ApiProperty({ example: '2026-12-14' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date: string;
 
   @ApiProperty({ maxLength: 4000 })
   @IsString()
