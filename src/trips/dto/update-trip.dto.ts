@@ -116,6 +116,12 @@ export class UpdateTripDto {
   @IsOptional()
   status?: TripStatus;
 
+  /** With status ON_SITE: at unloading (true) or at loading (false). Older
+   *  apps don't send it — the server works it out. */
+  @IsBoolean()
+  @IsOptional()
+  atUnloading?: boolean;
+
   @IsString()
   @IsOptional()
   title?: string;

@@ -133,7 +133,7 @@ export class TrucksService {
             status: { in: ['ASSIGNED', 'ACCEPTED', 'ON_WAY', 'ON_SITE', 'LOADED'] },
           },
           // All open trips; withCurrentTripOnly keeps the one in progress.
-          select: { id: true, status: true, createdAt: true },
+          select: { id: true, status: true, atUnloading: true, createdAt: true },
         },
       },
     });
@@ -157,7 +157,7 @@ export class TrucksService {
             status: { in: ['ASSIGNED', 'ACCEPTED', 'ON_WAY', 'ON_SITE', 'LOADED'] },
           },
           // All open trips; withCurrentTripOnly keeps the one in progress.
-          select: { id: true, status: true, createdAt: true },
+          select: { id: true, status: true, atUnloading: true, createdAt: true },
         },
       },
     });
@@ -466,6 +466,7 @@ export class TrucksService {
           select: {
             id: true,
             status: true,
+            atUnloading: true,
             createdAt: true,
             orderNumber: true,
           },

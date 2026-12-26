@@ -18,7 +18,12 @@ import { PushService } from '../push/push.service';
 import { ReactionsService } from '../reactions/reactions.service';
 import { fullName } from '../common/utils/full-name';
 import { t } from '../i18n/i18n';
-import { OPEN_TRIP_STATUSES, sortByProgress } from './trip-order';
+import {
+  OPEN_TRIP_STATUSES,
+  resolveAtUnloading,
+  sortByProgress,
+  tripStatusKey,
+} from './trip-order';
 import { normaliseConditions } from './trip-conditions';
 import { shiftStops } from './shift-stops';
 import { wasLoaded } from '../planner/planner-board';
@@ -505,11 +510,20 @@ export class TripsService {
    * themselves). Best effort — a failed log must never fail the status change.
    */
   private async recordStatusEvent(
-    trip: { id: string; companyId: string; status: TripStatus },
+    trip: {
+      id: string;
+      companyId: string;
+      status: TripStatus;
+      atUnloading?: boolean;
+    },
     to: TripStatus | undefined,
     actor: { id: string; role: string } | null,
+    atUnloading = false,
   ) {
-    if (!to || to === trip.status) return;
+    if (!to) return;
+    // Loading place → unloading place is a change too, both are ON_SITE.
+    const moved = to === 'ON_SITE' && atUnloading !== !!trip.atUnloading;
+    if (to === trip.status && !moved) return;
     try {
       await this.prisma.tripStatusEvent.create({
         data: {
@@ -517,6 +531,7 @@ export class TripsService {
           companyId: trip.companyId,
           fromStatus: trip.status,
           toStatus: to,
+          atUnloading,
           actorId: actor?.id ?? null,
           actorRole: (actor?.role as Role | undefined) ?? null,
         },
@@ -530,6 +545,37 @@ export class TripsService {
     }
   }
 
+  /** What a status change writes: the status and, on site, which place. */
+  private async statusData(
+    trip: { id: string; status: TripStatus; atUnloading?: boolean },
+    dto: UpdateTripDto,
+  ) {
+    if (!dto.status) return { atUnloading: undefined };
+    if (dto.status !== 'ON_SITE') {
+      return { status: dto.status, atUnloading: false };
+    }
+    // Only an older app leaves the place out; the history then decides.
+    const milestone =
+      dto.atUnloading === undefined && trip.status !== 'ON_SITE'
+        ? await this.prisma.tripStatusEvent.findFirst({
+            where: {
+              tripId: trip.id,
+              toStatus: { in: ['LOADED', 'ASSIGNED', 'ACCEPTED'] },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { toStatus: true },
+          })
+        : null;
+    return {
+      status: dto.status,
+      atUnloading: resolveAtUnloading(
+        trip,
+        dto.atUnloading,
+        milestone?.toStatus,
+      ),
+    };
+  }
+
   async updateStatus(
     id: string,
     companyId: string,
@@ -537,11 +583,12 @@ export class TripsService {
     actor: { id: string; role: string } | null = null,
   ) {
     const before = await this.findOne(id, companyId);
+    const data = await this.statusData(before, dto);
     const updated = await this.prisma.trip.update({
       where: { id },
-      data: { status: dto.status, ...departResetFor(dto.status) },
+      data: { ...data, ...departResetFor(dto.status) },
     });
-    await this.recordStatusEvent(before, dto.status, actor);
+    await this.recordStatusEvent(before, dto.status, actor, data.atUnloading);
     this.emitTripUpdated(id, companyId, updated.driverId);
     if (dto.status) await this.afterStatusChange(updated.driverId, dto.status);
     return updated;
@@ -797,6 +844,7 @@ export class TripsService {
           title: blocking.title,
           orderNumber: blocking.orderNumber,
           status: blocking.status,
+          atUnloading: blocking.atUnloading,
           driverName: fullName(blocking.driver),
         },
       });
@@ -1175,7 +1223,13 @@ export class TripsService {
         deletedAt: null,
         status: { in: [...ACTIVE_STATUSES] },
       },
-      select: { id: true, title: true, orderNumber: true, status: true },
+      select: {
+        id: true,
+        title: true,
+        orderNumber: true,
+        status: true,
+        atUnloading: true,
+      },
       orderBy: { createdAt: 'desc' },
     });
     if (busy) {
@@ -1436,18 +1490,21 @@ export class TripsService {
       },
     });
     if (!trip) throw new ForbiddenException('errors.noAccessTrip');
+    const data = await this.statusData(trip, dto);
     const updated = await this.prisma.trip.update({
       where: { id },
-      data: { status: dto.status, ...departResetFor(dto.status) },
+      data: { ...data, ...departResetFor(dto.status) },
       include: {
         truck: { select: { plate: true } },
         driver: { select: { firstName: true, lastName: true } },
       },
     });
-    await this.recordStatusEvent(trip, dto.status, {
-      id: driverId,
-      role: 'DRIVER',
-    });
+    await this.recordStatusEvent(
+      trip,
+      dto.status,
+      { id: driverId, role: 'DRIVER' },
+      data.atUnloading,
+    );
     // Driver changed it themselves (their app updates optimistically); push
     // to the company room + trip room so web managers see it live.
     this.emitTripUpdated(id, trip.companyId, null);
@@ -1463,6 +1520,7 @@ export class TripsService {
         plate: updated.truck?.plate ?? '',
         driverName: fullName(updated.driver),
         status: dto.status,
+        atUnloading: data.atUnloading,
       });
     }
     if (dto.status) await this.afterStatusChange(driverId, dto.status);
@@ -1660,6 +1718,8 @@ export class TripsService {
       plate: string;
       driverName: string;
       status: TripStatus;
+      /** With ON_SITE: at the unloading place. */
+      atUnloading?: boolean;
     },
   ) {
     this.gateway.server.to(managerId).emit('tripStatusNotice', n);
@@ -1679,7 +1739,7 @@ export class TripsService {
               body: t(lang, 'push.tripStatusBody', {
                 plate: n.plate,
                 title: n.title,
-                status: t(lang, `tripStatus.${n.status}`),
+                status: t(lang, tripStatusKey(n.status, n.atUnloading)),
               }),
             },
       {

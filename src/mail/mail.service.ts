@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
+import { LANDING_MAIL_COPY, LandingLocale } from './landing-mail-copy';
 
 @Injectable()
 export class MailService {
@@ -132,53 +133,62 @@ export class MailService {
   }
 
   // ── Landing page (public forms) ─────────────────────────────────────────
-  // English, like the landing page. Everything a visitor typed goes through esc().
+  // In the language of the page the visitor filled the form on (landing-mail-copy.ts).
+  // Everything a visitor typed goes through esc().
 
   /** Self-serve trial: the link that claims the new company (first sign-up becomes TEAMLEAD). */
-  async sendTrialInvite(
-    to: string,
-    name: string,
-    companyName: string,
-    inviteLink: string,
-  ) {
+  async sendTrialInvite(opts: {
+    to: string;
+    name: string;
+    companyName: string;
+    inviteLink: string;
+    trialDays: number;
+    locale: LandingLocale;
+  }) {
+    const c = LANDING_MAIL_COPY[opts.locale].invite;
     await this.send({
-      to,
-      subject: oneLine(`Your IS Fleet workspace for ${companyName}`),
+      to: opts.to,
+      subject: oneLine(fill(c.subject, { company: opts.companyName })),
       html: `
-        <h2>Welcome to IS Fleet, ${esc(name)}!</h2>
-        <p>Your workspace for <b>${esc(companyName)}</b> is ready.</p>
-        <p>Open this link to set your password and sign in. It is valid for 7 days:</p>
-        <p><a href="${inviteLink}">${inviteLink}</a></p>
-        <p>Once you're in, you can add your trucks, managers and drivers.</p>
-        <p>If you didn't ask for this, just ignore this email.</p>
+        <h2>${fill(c.hello, { name: esc(opts.name) })}</h2>
+        <p>${fill(c.ready, { company: `<b>${esc(opts.companyName)}</b>` })}</p>
+        <p>${c.open}</p>
+        <p><a href="${opts.inviteLink}">${opts.inviteLink}</a></p>
+        <p>${c.next}</p>
+        <p>${fill(c.trial, { days: String(opts.trialDays) })}</p>
+        <p>${c.ignore}</p>
       `,
     });
   }
 
   /** A trial was requested for an address that already has an account. */
-  async sendTrialExistingAccount(to: string, loginLink: string) {
+  async sendTrialExistingAccount(
+    to: string,
+    loginLink: string,
+    locale: LandingLocale,
+  ) {
+    const c = LANDING_MAIL_COPY[locale].existing;
     await this.send({
       to,
-      subject: 'You already have an IS Fleet account',
+      subject: c.subject,
       html: `
-        <p>Someone (probably you) tried to start an IS Fleet trial with this email address,
-        but it already belongs to an account.</p>
-        <p>Sign in here: <a href="${loginLink}">${loginLink}</a></p>
-        <p>Forgot your password? Use "Forgot password" on the sign-in page.</p>
+        <p>${c.text}</p>
+        <p>${c.signIn} <a href="${loginLink}">${loginLink}</a></p>
+        <p>${c.forgot}</p>
       `,
     });
   }
 
   /** Demo request received — confirmation to the visitor. */
-  async sendDemoConfirmation(to: string, name: string) {
+  async sendDemoConfirmation(to: string, name: string, locale: LandingLocale) {
+    const c = LANDING_MAIL_COPY[locale].demo;
     await this.send({
       to,
-      subject: 'We got your IS Fleet demo request',
+      subject: c.subject,
       html: `
-        <p>Hi ${esc(name)},</p>
-        <p>Thanks for your interest in IS Fleet. We'll get back to you shortly to set up a demo
-        on your own routes.</p>
-        <p>— The IS Fleet team</p>
+        <p>${fill(c.hello, { name: esc(name) })}</p>
+        <p>${c.text}</p>
+        <p>— ${c.team}</p>
       `,
     });
   }
@@ -258,6 +268,11 @@ const DRIVER_LOGIN_CODE_COPY: Record<
       'Передайте его водителю по телефону, убедившись, что это действительно он. Если водитель ничего не просил — проигнорируйте это письмо.',
   },
 };
+
+/** Puts values into a copy's {placeholders}; a value's own braces or `$` stay as typed. */
+function fill(copy: string, values: Record<string, string>): string {
+  return copy.replace(/\{(\w+)\}/g, (all, key: string) => values[key] ?? all);
+}
 
 /** Subjects are plain text: no escaping, but no line breaks from visitor input either. */
 function oneLine(value: string): string {

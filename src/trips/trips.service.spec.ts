@@ -30,6 +30,7 @@ describe('TripsService', () => {
     truck: Record<string, jest.Mock>;
     user: Record<string, jest.Mock>;
     tripStop: Record<string, jest.Mock>;
+    tripStatusEvent: Record<string, jest.Mock>;
     $transaction: jest.Mock;
   };
   let sessions: {
@@ -69,6 +70,10 @@ describe('TripsService', () => {
       },
       // Власність на машини міняється однією транзакцією зі списку промісів.
       $transaction: jest.fn().mockResolvedValue([]),
+      tripStatusEvent: {
+        create: jest.fn().mockResolvedValue({}),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       tripStop: {
         update: jest.fn((a: unknown) => a),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -215,7 +220,11 @@ describe('TripsService', () => {
         expect.objectContaining({
           where: { id: 't1' },
           // Leaving ACCEPTED also ends any pending "heading to loading?".
-          data: { status: 'ON_WAY', departPromptAt: null },
+          data: {
+            status: 'ON_WAY',
+            atUnloading: false,
+            departPromptAt: null,
+          },
         }),
       );
       expect(emit).toHaveBeenCalledWith('tripUpdated', { tripId: 't1' });
@@ -252,6 +261,68 @@ describe('TripsService', () => {
 
       expect(res.status).toBe('ON_WAY');
       expect(prisma.trip.update).toHaveBeenCalled();
+    });
+  });
+
+  // ─── ON_SITE: at loading / at unloading ─────────────────────────────────────
+  describe('on site place', () => {
+    const base = {
+      id: 't1',
+      driverId: 'd1',
+      companyId: 'c1',
+      managerId: 'm1',
+      status: 'ON_WAY',
+      atUnloading: false,
+    };
+    const saved = () =>
+      (
+        prisma.trip.update.mock.calls[0] as [
+          { data: { status: string; atUnloading: boolean } },
+        ]
+      )[0].data;
+
+    beforeEach(() => {
+      prisma.trip.update.mockResolvedValue({ ...base, driver: null });
+    });
+
+    it('saves the place the driver picked and tells the manager', async () => {
+      prisma.trip.findFirst.mockResolvedValue(base);
+      await service.driverUpdateStatus('t1', 'd1', {
+        status: 'ON_SITE',
+        atUnloading: true,
+      } as never);
+
+      expect(saved()).toMatchObject({ status: 'ON_SITE', atUnloading: true });
+      expect(emit).toHaveBeenCalledWith(
+        'tripStatusNotice',
+        expect.objectContaining({ status: 'ON_SITE', atUnloading: true }),
+      );
+    });
+
+    it('an older app: unloading once the load went on in this run', async () => {
+      prisma.trip.findFirst.mockResolvedValue(base);
+      prisma.tripStatusEvent.findFirst.mockResolvedValue({
+        toStatus: 'LOADED',
+      });
+      await service.driverUpdateStatus('t1', 'd1', {
+        status: 'ON_SITE',
+      } as never);
+      expect(saved().atUnloading).toBe(true);
+    });
+
+    it('logs loading → unloading although both are ON_SITE', async () => {
+      prisma.trip.findFirst.mockResolvedValue({ ...base, status: 'ON_SITE' });
+      await service.updateStatus('t1', 'c1', {
+        status: 'ON_SITE',
+        atUnloading: true,
+      } as never);
+      expect(prisma.tripStatusEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          fromStatus: 'ON_SITE',
+          toStatus: 'ON_SITE',
+          atUnloading: true,
+        }) as unknown,
+      });
     });
   });
 
@@ -486,7 +557,11 @@ describe('TripsService', () => {
 
       expect(prisma.trip.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { status: 'ON_WAY', departPromptAt: null },
+          data: {
+            status: 'ON_WAY',
+            atUnloading: false,
+            departPromptAt: null,
+          },
         }),
       );
     });
