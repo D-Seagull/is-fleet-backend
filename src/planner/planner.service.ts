@@ -13,7 +13,26 @@ import {
   type BoardColumn,
 } from './planner-board';
 
-export type BoardScope = 'my' | 'all';
+export type BoardScope = 'my' | 'team' | 'all';
+
+/** The active trucks of a company a scope covers, or one manager's of them. */
+function scopedTrucks(
+  companyId: string,
+  userId: string,
+  scope: BoardScope,
+  managerId?: string,
+): Prisma.TruckWhereInput {
+  return {
+    companyId,
+    isActive: true,
+    ...(scope === 'my' && { managerId: userId }),
+    ...(scope === 'team' && {
+      OR: [{ managerId: userId }, { manager: { teamleadId: userId } }],
+    }),
+    // AND: narrows the scope, never replaces it.
+    ...(managerId && { AND: { managerId } }),
+  };
+}
 
 const DEFAULT_TZ = 'Europe/Warsaw';
 
@@ -129,6 +148,7 @@ export class PlannerService {
     scope: BoardScope,
     from: string,
     days?: number,
+    managerId?: string,
   ) {
     const me = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -138,11 +158,7 @@ export class PlannerService {
       return { from, to: addDays(from, (days ?? 7) - 1), trips: [], plans: [] };
     }
 
-    const truckWhere: Prisma.TruckWhereInput = {
-      companyId: me.companyId,
-      isActive: true,
-      ...(scope === 'my' && { managerId: userId }),
-    };
+    const truckWhere = scopedTrucks(me.companyId, userId, scope, managerId);
     const to = days
       ? addDays(from, days - 1)
       : await this.queueEnd(me.companyId, truckWhere, from);
@@ -283,7 +299,7 @@ export class PlannerService {
    * their own direct messages with the driver of an idle truck. Another
    * manager's truck shows its status but never their conversation.
    */
-  async board(userId: string, scope: BoardScope) {
+  async board(userId: string, scope: BoardScope, managerId?: string) {
     // companyId from the DB: AdminInterceptor nulls it on the request for ADMIN.
     const me = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -293,11 +309,7 @@ export class PlannerService {
     if (!me?.companyId) return { now, trucks: [] };
 
     const trucks = await this.prisma.truck.findMany({
-      where: {
-        companyId: me.companyId,
-        isActive: true,
-        ...(scope === 'my' && { managerId: userId }),
-      },
+      where: scopedTrucks(me.companyId, userId, scope, managerId),
       orderBy: { plate: 'asc' },
       select: {
         id: true,

@@ -80,6 +80,17 @@ describe('PlannerService.board', () => {
     expect(where).toEqual({ companyId: 'co', isActive: true });
   });
 
+  it('"team" is mine plus my managers\' trucks; a manager only narrows it', async () => {
+    await service.board('me', 'team', 'm1');
+    const where = prisma.truck.findMany.mock.calls[0][0].where;
+    expect(where).toEqual({
+      companyId: 'co',
+      isActive: true,
+      OR: [{ managerId: 'me' }, { manager: { teamleadId: 'me' } }],
+      AND: { managerId: 'm1' },
+    });
+  });
+
   it("carries the caller's own card places", async () => {
     prisma.truck.findMany.mockResolvedValue([
       {

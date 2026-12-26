@@ -46,7 +46,7 @@ export class PlannerController {
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @Get('board')
   board(@GetUser('id') userId: string, @Query() query: BoardQueryDto) {
-    return this.planner.board(userId, query.scope ?? 'my');
+    return this.planner.board(userId, query.scope ?? 'my', query.managerId);
   }
 
   /** My own order of the cards in a column (nobody else sees it). */
@@ -72,6 +72,7 @@ export class PlannerController {
       query.scope ?? 'my',
       query.from,
       query.days,
+      query.managerId,
     );
   }
 

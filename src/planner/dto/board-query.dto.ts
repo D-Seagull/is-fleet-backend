@@ -51,11 +51,20 @@ export class SaveTruckMemoDto {
 }
 
 export class BoardQueryDto {
-  /** `my` — trucks I manage (default); `all` — every active truck of the company. */
-  @ApiPropertyOptional({ enum: ['my', 'all'], default: 'my' })
+  /**
+   * `my` — trucks I manage (default); `team` — mine and those of the managers
+   * I lead; `all` — every active truck of the company.
+   */
+  @ApiPropertyOptional({ enum: ['my', 'team', 'all'], default: 'my' })
   @IsOptional()
-  @IsIn(['my', 'all'])
-  scope?: 'my' | 'all';
+  @IsIn(['my', 'team', 'all'])
+  scope?: 'my' | 'team' | 'all';
+
+  /** Only this manager's trucks, within the scope. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  managerId?: string;
 }
 
 /**
