@@ -1,7 +1,7 @@
 import { ROAD_PLACE_COUNTRIES } from './road-places-sync.service';
 
 export interface Postcode {
-  /** As TomTom reads it: without the country. */
+  /** As the search reads it: without the country. */
   code: string;
   /** ISO 3166-1 alpha-2; null = the same digits exist in several countries. */
   country: string | null;

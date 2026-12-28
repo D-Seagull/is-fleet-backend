@@ -142,6 +142,10 @@ describe('planner board', () => {
     expect(wasLoaded('ON_WAY', 'LOADED')).toBe(true);
     expect(wasLoaded('ON_WAY', 'ACCEPTED')).toBe(false);
     expect(wasLoaded('LOADED', null)).toBe(true);
+    // On site the trip knows its place, the history doesn't matter.
+    expect(wasLoaded('ON_SITE', null, true)).toBe(true);
+    expect(wasLoaded('ON_SITE', 'LOADED', false)).toBe(false);
+    expect(wasLoaded('ON_WAY', 'LOADED', false)).toBe(true);
     const stops = [
       {
         id: 'l',

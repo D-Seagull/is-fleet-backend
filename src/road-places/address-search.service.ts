@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LatLng } from './geo';
+import { HereQuotaService } from './here-quota.service';
 import { EUROPE, plainCode, readPostcode, type Postcode } from './postcode';
 
 export interface FoundAddress {
@@ -8,92 +9,103 @@ export interface FoundAddress {
   at: LatLng;
 }
 
+/** HERE wants the three-letter codes. */
+const ALPHA3: Record<string, string> = Object.fromEntries(
+  (
+    'PL:POL DE:DEU CZ:CZE NL:NLD BE:BEL AT:AUT LT:LTU FR:FRA GB:GBR IE:IRL ' +
+    'LU:LUX CH:CHE IT:ITA ES:ESP PT:PRT DK:DNK SE:SWE NO:NOR FI:FIN EE:EST ' +
+    'LV:LVA SK:SVK HU:HUN SI:SVN HR:HRV RO:ROU BG:BGR GR:GRC BA:BIH ME:MNE ' +
+    'MK:MKD AL:ALB UA:UKR MD:MDA RS:SRB TR:TUR LI:LIE AD:AND MC:MCO SM:SMR'
+  )
+    .split(' ')
+    .map((pair) => pair.split(':')),
+);
+const countries = (list: string[]) =>
+  `countryCode:${list.map((c) => ALPHA3[c]).join(',')}`;
 /** Where trucks go: the map's countries and the ones they cross. */
-const AROUND = [...EUROPE, 'RS', 'TR', 'LI', 'AD', 'MC', 'SM'].join(',');
+const AROUND = countries([...EUROPE, 'RS', 'TR', 'LI', 'AD', 'MC', 'SM']);
 
-interface TomTomAnswer {
-  results?: {
-    address?: {
-      freeformAddress?: string;
-      country?: string;
-      postalCode?: string;
-      extendedPostalCode?: string;
-    };
-    position?: { lat: number; lon: number };
+interface HereAnswer {
+  items?: {
+    title?: string;
+    address?: { label?: string; postalCode?: string };
+    position?: { lat: number; lng: number };
   }[];
 }
 
-/** Addresses to coordinates, from TomTom. */
+/** Addresses to coordinates, from HERE. */
 @Injectable()
 export class AddressSearchService {
   private readonly logger = new Logger(AddressSearchService.name);
 
-  constructor(private config: ConfigService) {}
+  constructor(
+    private config: ConfigService,
+    private quota: HereQuotaService,
+  ) {}
 
-  /** The best matches; none without a key or when TomTom is down. */
+  /** The best matches; none without a key or when HERE is down. */
   async find(text: string): Promise<FoundAddress[]> {
     const code = readPostcode(text);
     if (code) return this.byPostcode(code);
     // Without the countries "LE3 1UF Leicester" offers America and Brazil.
-    return this.ask(text, `limit=5&countrySet=${AROUND}`);
+    return this.ask({ q: text, in: AROUND, limit: '5' });
   }
 
   /** The place a postcode names: one per country that has it. */
-  private byPostcode({ code, country }: Postcode): Promise<FoundAddress[]> {
+  private async byPostcode({
+    code,
+    country,
+  }: Postcode): Promise<FoundAddress[]> {
     const wanted = plainCode(code);
-    // TomTom knows British, Dutch and Portuguese codes in full only by street,
-    // so the area they start with will do. Elsewhere it must be the same code:
-    // an unknown one comes back as its neighbours.
-    const area = ['GB', 'IE', 'NL', 'PT'].includes(country ?? '');
+    const found = await this.ask(
+      {
+        qq: `postalCode=${code}`,
+        in: countries(country ? [country] : EUROPE),
+        limit: country ? '1' : '20',
+      },
+      (c) => plainCode(c) === wanted,
+    );
+    // Half a British code ("CT17") or an unknown full one: its area will do,
+    // but not "DE7 4", another town, for "DE74".
+    if (found.length || !['GB', 'IE', 'NL', 'PT'].includes(country ?? ''))
+      return found;
+    const area = code.split(/[ -]/)[0];
     return this.ask(
-      code,
-      country
-        ? `limit=1&countrySet=${country}`
-        : `limit=10&entityTypeSet=PostalCodeArea&countrySet=${EUROPE.join(',')}`,
-      (codes) =>
-        codes.some((c) => c === wanted || (area && wanted.startsWith(c))),
+      { q: area, in: countries([country!]), limit: '1' },
+      (c) => c.toUpperCase().split(/[ -]/)[0] === area,
     );
   }
 
   private async ask(
-    text: string,
-    params: string,
-    fits?: (codes: string[]) => boolean,
+    params: Record<string, string>,
+    fits?: (postalCode: string) => boolean,
   ): Promise<FoundAddress[]> {
-    const key = this.config.get<string>('TOMTOM_API_KEY');
-    // "/" would end the query, encoded or not.
-    const query = encodeURIComponent(text.replace(/[/\\]/g, ' ').trim());
-    if (!key || !query) return [];
+    const key = this.config.get<string>('HERE_API_KEY');
+    if (!key || !(await this.quota.take('here-search'))) return [];
+    const query = new URLSearchParams({ ...params, lang: 'en', apiKey: key });
     try {
       const res = await fetch(
-        `https://api.tomtom.com/search/2/geocode/${query}.json?${params}&key=${key}`,
+        `https://geocode.search.hereapi.com/v1/geocode?${query.toString()}`,
         { signal: AbortSignal.timeout(8000) },
       );
       if (!res.ok) {
         // Never the address: it carries the key.
-        this.logger.warn(`TomTom geocode: HTTP ${res.status}`);
+        this.logger.warn(`HERE geocode: HTTP ${res.status}`);
         return [];
       }
-      const { results = [] } = (await res.json()) as TomTomAnswer;
-      return results.flatMap(({ address, position }) => {
-        const codes =
-          `${address?.extendedPostalCode ?? ''},${address?.postalCode ?? ''}`
-            .split(',')
-            .map(plainCode)
-            .filter(Boolean);
-        if (!position || (fits && !fits(codes))) return [];
+      const { items = [] } = (await res.json()) as HereAnswer;
+      return items.flatMap(({ title, address, position }) => {
+        if (!position || (fits && !fits(address?.postalCode ?? ''))) return [];
         return [
           {
-            label: [address?.freeformAddress, address?.country]
-              .filter(Boolean)
-              .join(', '),
-            at: [position.lat, position.lon] as LatLng,
+            label: address?.label ?? title ?? '',
+            at: [position.lat, position.lng] as LatLng,
           },
         ];
       });
     } catch (e) {
       this.logger.warn(
-        `TomTom geocode failed: ${e instanceof Error ? e.name : 'unknown'}`,
+        `HERE geocode failed: ${e instanceof Error ? e.name : 'unknown'}`,
       );
       return [];
     }

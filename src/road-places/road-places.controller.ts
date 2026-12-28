@@ -8,6 +8,8 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
+  Query,
   StreamableFile,
   Res,
   UseGuards,
@@ -25,12 +27,20 @@ import {
   SavePlaceDto,
   UpdatePlaceDto,
 } from './dto/save-place.dto';
+import {
+  MapNotesQueryDto,
+  SavePositionNoteDto,
+  SaveRouteNoteDto,
+  SaveVehicleNoteDto,
+} from './dto/map-notes.dto';
+import { MapNotesService } from './map-notes.service';
 import { findPosition } from './position';
 import { RoadPlacesService } from './road-places.service';
 import { AddressSearchService } from './address-search.service';
 import { AddressSearchDto, TruckRouteDto } from './dto/truck-route.dto';
 import { TruckRouteService } from './truck-route.service';
-import { SatelliteService } from './satellite.service';
+import { HereMapService } from './here-map.service';
+import { MapTicketService } from './map-ticket.service';
 import { SavedPlacesService } from './saved-places.service';
 
 @ApiTags('road-places')
@@ -42,8 +52,10 @@ export class RoadPlacesController {
     private places: RoadPlacesService,
     private saved: SavedPlacesService,
     private routes: TruckRouteService,
-    private satellite: SatelliteService,
+    private here: HereMapService,
+    private tickets: MapTicketService,
     private addresses: AddressSearchService,
+    private notes: MapNotesService,
   ) {}
 
   /** Truck parkings, rest areas and industrial zones near a route. */
@@ -78,7 +90,49 @@ export class RoadPlacesController {
     return { at: await findPosition(dto.position) };
   }
 
-  /** One satellite picture of the map (a screen takes dozens, hence no limit). */
+  /** What I set by hand on the map for this trip and truck (nobody else sees it). */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('map-notes')
+  mapNotes(@GetUser('id') userId: string, @Query() q: MapNotesQueryDto) {
+    return this.notes.get(userId, q.truck, q.trip);
+  }
+
+  /** The route changed by hand; nothing in it = back to the trip's own. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('map-notes/route')
+  saveRouteNote(@GetUser('id') userId: string, @Body() dto: SaveRouteNoteDto) {
+    return this.notes.saveRoute(userId, dto);
+  }
+
+  /** The sizes the truck's road is chosen for. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('map-notes/vehicle')
+  saveVehicleNote(
+    @GetUser('id') userId: string,
+    @Body() dto: SaveVehicleNoteDto,
+  ) {
+    return this.notes.saveVehicle(userId, dto);
+  }
+
+  /** Where the truck is now; `at: null` = forget it. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Put('map-notes/position')
+  savePositionNote(
+    @GetUser('id') userId: string,
+    @Body() dto: SavePositionNoteDto,
+  ) {
+    return this.notes.savePosition(userId, dto);
+  }
+
+  /** Whose map to draw; `here: false` = the free one. `ticket` opens HERE's pictures. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('map-source')
+  mapSource() {
+    const here = this.here.available();
+    return { here, ticket: here ? this.tickets.issue() : null };
+  }
+
+  /** Satellite without names: the manager app draws its own over it. */
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @SkipThrottle()
   @Get('satellite/:z/:x/:y')
@@ -88,9 +142,9 @@ export class RoadPlacesController {
     @Param('y', ParseIntPipe) y: number,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { image, cache } = await this.satellite.tile(z, x, y);
+    const { image, type, cache } = await this.here.tile('photo', z, x, y);
     res.setHeader('Cache-Control', cache);
-    return new StreamableFile(image, { type: 'image/jpeg' });
+    return new StreamableFile(image, { type });
   }
 
   /** A new parking for the company's list, from the dispatcher or the driver. */

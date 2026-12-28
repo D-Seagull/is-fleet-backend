@@ -298,6 +298,36 @@ describe('PlannerService.board', () => {
     ]);
   });
 
+  it('says at which place an "on site" event was, when it is known', async () => {
+    const at = new Date('2026-12-20T09:00:00Z');
+    const event = (toStatus: string, atUnloading = false) => ({
+      fromStatus: 'ON_WAY',
+      toStatus,
+      atUnloading,
+      actorId: null,
+      actorRole: null,
+      createdAt: at,
+    });
+    prisma.trip.findFirst.mockResolvedValue({
+      createdAt: at,
+      status: 'ON_SITE',
+      atUnloading: false,
+      statusEvents: [
+        event('ON_SITE'), // older than the mark: not known
+        event('LOADED'),
+        event('ON_SITE', true),
+        event('ON_SITE'), // the trip itself: at loading again
+      ],
+    });
+    const res = await service.tripHistory('me', 't');
+    expect(res.events.map((e) => e.atUnloading)).toEqual([
+      undefined,
+      undefined,
+      true,
+      false,
+    ]);
+  });
+
   it('marks a truck in repair on the board', async () => {
     prisma.truck.findMany.mockResolvedValue([
       {

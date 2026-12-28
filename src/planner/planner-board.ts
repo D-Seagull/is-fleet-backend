@@ -123,11 +123,14 @@ export function isLate(
 /**
  * Was the load on at some point in this run of the trip? The latest of its
  * LOADED / ASSIGNED / ACCEPTED events decides: a trip sent back to "not set
- * off" starts over.
+ * off" starts over. On site the trip itself says at which place it is
+ * (`atUnloading`), whatever the history holds.
  */
 export function wasLoaded(
   status: string,
   lastPhaseEvent: string | null | undefined,
+  atUnloading?: boolean,
 ): boolean {
+  if (status === 'ON_SITE' && atUnloading !== undefined) return atUnloading;
   return status === 'LOADED' || lastPhaseEvent === 'LOADED';
 }

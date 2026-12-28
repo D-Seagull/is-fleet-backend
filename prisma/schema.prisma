@@ -166,6 +166,8 @@ model User {
   bugReports              BugReport[]
   boardPins               BoardPin[]
   truckMemos              TruckMemo[]
+  mapNotes                MapNote[]
+  position                DriverPosition?
 
   // Company directories: drivers / managers of one company (role filter).
   @@index([companyId, role])
@@ -354,6 +356,43 @@ model TruckMemo {
 
   @@id([userId, truckId, date])
   @@index([truckId])
+}
+
+/// What a dispatcher set by hand on the planner's map: only its author gets
+/// it. The trip and the truck themselves stay as they are.
+model MapNote {
+  userId    String
+  /// ROUTE (points and order of a trip), VEHICLE (sizes), POSITION (of a truck).
+  kind      String
+  /// Id of the trip (ROUTE) or the truck; "free" = a route without a truck.
+  /// No FK: a note about something deleted is never asked for again.
+  of        String
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind, of])
+}
+
+/// Where a driver is, sent by their phone on request or with a new trip
+/// status. Only the last position, no history.
+model DriverPosition {
+  driverId  String    @id
+  lat       Float?
+  lng       Float?
+  /// Metres.
+  accuracy  Float?
+  takenAt   DateTime?
+  /// AUTO, DRIVER (sent by hand) or STATUS.
+  source    String?
+  /// ALWAYS, IN_USE or DENIED; null = an app that can't send it.
+  allowed   String?
+  /// The last request, shown to the driver.
+  askedAt   DateTime?
+  askedById String?
+
+  driver User @relation(fields: [driverId], references: [id], onDelete: Cascade)
 }
 
 /// The dispatcher's plan for one truck on one day (planner "План на день"):
@@ -1220,6 +1259,16 @@ enum BillingStatus {
   PAYING
   OVERDUE
   DEACTIVATED
+}
+
+/// Requests to a paid service per month ("2026-12"), for our own stop
+/// (src/road-places/here-quota.service.ts).
+model MonthlyUsage {
+  service String
+  month   String
+  used    Int    @default(0)
+
+  @@id([service, month])
 }
 
 /// Platform-wide settings, one row per key (platform ADMIN edits them in

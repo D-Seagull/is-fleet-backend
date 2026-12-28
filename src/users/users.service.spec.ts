@@ -750,6 +750,7 @@ describe('UsersService', () => {
         pushToken: many(),
         otpCode: many(),
         passwordResetToken: many(),
+        driverPosition: many(),
       });
       prisma.refreshToken.deleteMany = jest.fn();
     });

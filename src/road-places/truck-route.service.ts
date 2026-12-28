@@ -1,15 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { decodeLine } from './flexible-polyline';
 import { simplify, type LatLng } from './geo';
-
-/** The same for every truck; the rest comes from RouteOptions. */
-const TRUCK = {
-  travelMode: 'truck',
-  vehicleCommercial: 'true',
-  vehicleWidth: '2.55',
-  vehicleAxleWeight: '11500',
-  vehicleMaxSpeed: '85',
-};
+import { HereQuotaService } from './here-quota.service';
 
 export interface RouteOptions {
   /** Metres, metres, tonnes. */
@@ -31,82 +24,140 @@ export interface TruckRoute extends RouteLeg {
   line: LatLng[];
   /** Between each two points asked for, in order. */
   legs: RouteLeg[];
+  /** Signs this truck breaks on the way, "3.5 t", "4 m"; mostly at a stop. */
+  limits: string[];
 }
 
-interface TomTomSummary {
-  lengthInMeters: number;
-  travelTimeInSeconds: number;
+interface HereNotice {
+  code?: string;
+  severity?: string;
+  details?: {
+    maxGrossWeight?: number;
+    maxWeight?: { value?: number };
+    maxWeightPerAxle?: number;
+    maxHeight?: number;
+    maxWidth?: number;
+    maxLength?: number;
+  }[];
 }
 
-interface TomTomAnswer {
+interface HereAnswer {
   routes?: {
-    summary: TomTomSummary;
-    legs: {
-      summary: TomTomSummary;
-      points: { latitude: number; longitude: number }[];
+    sections: {
+      summary: { duration: number; length: number };
+      polyline: string;
+      /** `waypoint` = one of our points; a ferry's harbour has none. */
+      arrival: { place: { waypoint?: number } };
+      notices?: HereNotice[];
     }[];
   }[];
 }
 
-const legOf = (s: TomTomSummary): RouteLeg => ({
-  km: Math.round(s.lengthInMeters / 1000),
-  minutes: Math.round(s.travelTimeInSeconds / 60),
+const legOf = (s: { length: number; duration: number }): RouteLeg => ({
+  km: Math.round(s.length / 1000),
+  minutes: Math.round(s.duration / 60),
 });
 
-/** The road a truck would take, from TomTom (its older API: the Orbis one has no truck mode). */
+/** HERE counts in centimetres and kilograms. */
+function limitsOf(notices: HereNotice[]): string[] {
+  const found = notices
+    .filter((n) => n.severity === 'critical')
+    .flatMap((n) => n.details ?? [])
+    .flatMap((d) => {
+      const kg = d.maxGrossWeight ?? d.maxWeight?.value ?? d.maxWeightPerAxle;
+      const cm = d.maxHeight ?? d.maxWidth ?? d.maxLength;
+      return [
+        ...(kg ? [`${kg / 1000} t`] : []),
+        ...(cm ? [`${cm / 100} m`] : []),
+      ];
+    });
+  return [...new Set(found)];
+}
+
+/** The road a truck would take, from HERE. */
 @Injectable()
 export class TruckRouteService {
   private readonly logger = new Logger(TruckRouteService.name);
 
-  constructor(private config: ConfigService) {}
+  constructor(
+    private config: ConfigService,
+    private quota: HereQuotaService,
+  ) {}
 
-  /** null = no key, or TomTom has no route: the map shows a straight line. */
+  /** null = no key, or HERE has no route: the map shows a straight line. */
   async route(
     points: LatLng[],
     options: RouteOptions = {},
   ): Promise<TruckRoute | null> {
-    const key = this.config.get<string>('TOMTOM_API_KEY');
-    if (!key) return null;
-    const stops = points.map((p) => p.join(',')).join(':');
+    const key = this.config.get<string>('HERE_API_KEY');
+    if (!key || !(await this.quota.take('here-route'))) return null;
+    const stops = points.map((p) => p.join(','));
     const query = new URLSearchParams({
-      ...TRUCK,
-      vehicleHeight: String(options.height ?? LEGAL.height),
-      vehicleLength: String(options.length ?? LEGAL.length),
-      vehicleWeight: String(
+      transportMode: 'truck',
+      origin: stops[0],
+      destination: stops[stops.length - 1],
+      return: 'polyline,summary',
+      // The plan is for tomorrow: a jam of this minute only misleads.
+      departureTime: 'any',
+      'vehicle[height]': String(
+        Math.round((options.height ?? LEGAL.height) * 100),
+      ),
+      'vehicle[length]': String(
+        Math.round((options.length ?? LEGAL.length) * 100),
+      ),
+      'vehicle[width]': '255',
+      'vehicle[grossWeight]': String(
         Math.round((options.weight ?? LEGAL.weight) * 1000),
       ),
-      routeType: 'fastest',
-      // The plan is for tomorrow: a jam of this minute only misleads.
-      traffic: 'false',
-      key,
+      'vehicle[weightPerAxle]': '11500',
+      // Metres a second: 85 km/h.
+      'vehicle[speedCap]': '23.6',
+      apiKey: key,
     });
+    for (const via of stops.slice(1, -1)) query.append('via', via);
     // No "avoid tolls": a 40 t truck pays on most German roads, and the way
     // around them is twice as long.
-    if (options.avoidFerries) query.append('avoid', 'ferries');
+    if (options.avoidFerries) query.append('avoid[features]', 'ferry');
     try {
       const res = await fetch(
-        `https://api.tomtom.com/routing/1/calculateRoute/${stops}/json?${query}`,
+        `https://router.hereapi.com/v8/routes?${query.toString()}`,
         { signal: AbortSignal.timeout(15_000) },
       );
       if (!res.ok) {
         // Never the address: it carries the key.
-        this.logger.warn(`TomTom route: HTTP ${res.status}`);
+        this.logger.warn(`HERE route: HTTP ${res.status}`);
         return null;
       }
-      const route = ((await res.json()) as TomTomAnswer).routes?.[0];
-      if (!route) return null;
-      const line = route.legs.flatMap((l) =>
-        l.points.map((p): LatLng => [p.latitude, p.longitude]),
-      );
+      const sections = ((await res.json()) as HereAnswer).routes?.[0]?.sections;
+      if (!sections?.length) return null;
+      const line = sections.flatMap((s) => decodeLine(s.polyline));
       if (line.length < 2) return null;
+      const total = { length: 0, duration: 0 };
+      const legs: RouteLeg[] = [];
+      let leg = { length: 0, duration: 0 };
+      sections.forEach((s, i) => {
+        for (const sum of [total, leg]) {
+          sum.length += s.summary.length;
+          sum.duration += s.summary.duration;
+        }
+        // A ferry cuts the road between two stops into several sections.
+        if (
+          i === sections.length - 1 ||
+          s.arrival.place.waypoint !== undefined
+        ) {
+          legs.push(legOf(leg));
+          leg = { length: 0, duration: 0 };
+        }
+      });
       return {
         line: simplify(line, 1500),
-        ...legOf(route.summary),
-        legs: route.legs.map((l) => legOf(l.summary)),
+        ...legOf(total),
+        legs,
+        limits: limitsOf(sections.flatMap((s) => s.notices ?? [])),
       };
     } catch (e) {
       this.logger.warn(
-        `TomTom route failed: ${e instanceof Error ? e.name : 'unknown'}`,
+        `HERE route failed: ${e instanceof Error ? e.name : 'unknown'}`,
       );
       return null;
     }

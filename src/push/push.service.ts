@@ -141,7 +141,13 @@ export class PushService {
     // `language` drives per-recipient text (the push and the in-app notice).
     const allRecipients = await this.prisma.user.findMany({
       where: { id: { in: userIds } },
-      select: { id: true, status: true, statusUntil: true, lastSeenAt: true, language: true },
+      select: {
+        id: true,
+        status: true,
+        statusUntil: true,
+        lastSeenAt: true,
+        language: true,
+      },
     });
     // A representative label (source language) just for the server logs.
     const label = build('uk').title;
@@ -299,8 +305,21 @@ export class PushService {
    * No presence / DND gates: it only removes things. Never throws.
    */
   async signalChatRead(userId: string, tag: string): Promise<void> {
+    await this.signal(userId, 'chat_read', { type: 'CHAT_READ', tag });
+  }
+
+  /**
+   * Something for the app itself, nothing to show: `event` over the socket
+   * and the same as a silent push for a phone in the background.
+   */
+  async signal(
+    userId: string,
+    event: string,
+    data: { type: string } & Record<string, string>,
+  ): Promise<void> {
     try {
-      this.presence.emitToUser(userId, 'chat_read', { tag });
+      const { type, ...rest } = data;
+      this.presence.emitToUser(userId, event, rest);
       const tokens = await this.prisma.pushToken.findMany({
         where: { userId, platform: { in: ['android', 'ios'] } },
         select: { token: true, platform: true },
@@ -309,7 +328,7 @@ export class PushService {
         .filter((t) => Expo.isExpoPushToken(t.token))
         .map((t) => ({
           to: t.token,
-          data: { type: 'CHAT_READ', tag },
+          data: { type, ...rest },
           // Android: high, or Doze holds it back. iOS: a background
           // (content-available) push must not be high priority.
           priority: t.platform === 'ios' ? 'normal' : 'high',
@@ -320,7 +339,7 @@ export class PushService {
         await this.expo.sendPushNotificationsAsync(chunk);
       }
     } catch (e) {
-      this.logger.warn(`Chat-read signal failed: ${(e as Error).message}`);
+      this.logger.warn(`${data.type} signal failed: ${(e as Error).message}`);
     }
   }
 
@@ -330,9 +349,7 @@ export class PushService {
    * on the sockets in use (not on the phone — it would queue a modal for
    * something already read on the desktop), or nothing for `skip`.
    */
-  private async applyPresence<
-    U extends { id: string; language: string },
-  >(
+  private async applyPresence<U extends { id: string; language: string }>(
     recipients: U[],
     build: (lang: string) => { title: string; body: string },
     extra: { data?: Record<string, unknown>; whenActive?: WhenActive },
@@ -341,7 +358,9 @@ export class PushService {
     const whenActive = extra.whenActive ?? 'notice';
     if (whenActive === 'push' || recipients.length === 0) return recipients;
 
-    const active = await this.presence.activeSockets(recipients.map((u) => u.id));
+    const active = await this.presence.activeSockets(
+      recipients.map((u) => u.id),
+    );
     if (active.size === 0) return recipients;
 
     const inApp: string[] = [];
@@ -357,7 +376,8 @@ export class PushService {
       const capable = sockets.filter((s) => s.data?.notices === true);
       if (capable.length === 0) return true;
       const { title, body } = build(u.language);
-      for (const s of capable) s.emit('notice', { title, body, data: extra.data });
+      for (const s of capable)
+        s.emit('notice', { title, body, data: extra.data });
       inApp.push(u.id);
       return false;
     });
@@ -374,7 +394,8 @@ export class PushService {
   private async checkReceipts(label: string, ids: string[]): Promise<void> {
     try {
       for (const chunk of this.expo.chunkPushNotificationReceiptIds(ids)) {
-        const receipts = await this.expo.getPushNotificationReceiptsAsync(chunk);
+        const receipts =
+          await this.expo.getPushNotificationReceiptsAsync(chunk);
         for (const [id, r] of Object.entries(receipts)) {
           if (r.status === 'ok') continue;
           this.logger.warn(

@@ -13,7 +13,7 @@ import {
 import type { LatLng } from '../geo';
 import { ROAD_PLACE_KINDS, type RoadPlaceKind } from '../osm';
 
-const isLatLng = (v: unknown): v is LatLng =>
+export const isLatLng = (v: unknown): v is LatLng =>
   Array.isArray(v) &&
   v.length === 2 &&
   v.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
@@ -28,6 +28,17 @@ export const IsLatLngEach = () => (target: object, propertyName: string) =>
     validator: {
       validate: (v: unknown) => Array.isArray(v) && v.every(isLatLng),
       defaultMessage: () => 'line must be a list of [lat, lng]',
+    },
+  });
+
+export const IsLatLng = () => (target: object, propertyName: string) =>
+  registerDecorator({
+    name: 'isLatLng',
+    target: target.constructor,
+    propertyName,
+    validator: {
+      validate: isLatLng,
+      defaultMessage: () => `${propertyName} must be [lat, lng]`,
     },
   });
 
