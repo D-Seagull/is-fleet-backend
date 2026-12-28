@@ -1261,6 +1261,16 @@ enum BillingStatus {
   DEACTIVATED
 }
 
+/// Requests to a paid service per month ("2026-12"), for our own stop
+/// (src/road-places/here-quota.service.ts).
+model MonthlyUsage {
+  service String
+  month   String
+  used    Int    @default(0)
+
+  @@id([service, month])
+}
+
 /// Platform-wide settings, one row per key (platform ADMIN edits them in
 /// "App settings"). Read publicly via GET /app-settings — the login page
 /// needs e.g. the logo theme before anyone signs in. Never store secrets here.

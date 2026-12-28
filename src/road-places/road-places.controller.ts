@@ -39,7 +39,8 @@ import { RoadPlacesService } from './road-places.service';
 import { AddressSearchService } from './address-search.service';
 import { AddressSearchDto, TruckRouteDto } from './dto/truck-route.dto';
 import { TruckRouteService } from './truck-route.service';
-import { SatelliteService } from './satellite.service';
+import { HereMapService } from './here-map.service';
+import { MapTicketService } from './map-ticket.service';
 import { SavedPlacesService } from './saved-places.service';
 
 @ApiTags('road-places')
@@ -51,7 +52,8 @@ export class RoadPlacesController {
     private places: RoadPlacesService,
     private saved: SavedPlacesService,
     private routes: TruckRouteService,
-    private satellite: SatelliteService,
+    private here: HereMapService,
+    private tickets: MapTicketService,
     private addresses: AddressSearchService,
     private notes: MapNotesService,
   ) {}
@@ -122,7 +124,15 @@ export class RoadPlacesController {
     return this.notes.savePosition(userId, dto);
   }
 
-  /** One satellite picture of the map (a screen takes dozens, hence no limit). */
+  /** Whose map to draw; `here: false` = the free one. `ticket` opens HERE's pictures. */
+  @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
+  @Get('map-source')
+  mapSource() {
+    const here = this.here.available();
+    return { here, ticket: here ? this.tickets.issue() : null };
+  }
+
+  /** Satellite without names: the manager app draws its own over it. */
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @SkipThrottle()
   @Get('satellite/:z/:x/:y')
@@ -132,9 +142,9 @@ export class RoadPlacesController {
     @Param('y', ParseIntPipe) y: number,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { image, cache } = await this.satellite.tile(z, x, y);
+    const { image, type, cache } = await this.here.tile('photo', z, x, y);
     res.setHeader('Cache-Control', cache);
-    return new StreamableFile(image, { type: 'image/jpeg' });
+    return new StreamableFile(image, { type });
   }
 
   /** A new parking for the company's list, from the dispatcher or the driver. */
