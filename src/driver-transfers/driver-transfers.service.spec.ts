@@ -44,6 +44,7 @@ describe('DriverTransfersService', () => {
     company: Record<string, jest.Mock>;
     user: Record<string, jest.Mock>;
     truck: Record<string, jest.Mock>;
+    driverPosition: Record<string, jest.Mock>;
     $transaction: jest.Mock;
   };
   let sms: { send: jest.Mock };
