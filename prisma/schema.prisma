@@ -167,6 +167,7 @@ model User {
   boardPins               BoardPin[]
   truckMemos              TruckMemo[]
   mapNotes                MapNote[]
+  position                DriverPosition?
 
   // Company directories: drivers / managers of one company (role filter).
   @@index([companyId, role])
@@ -372,6 +373,26 @@ model MapNote {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, kind, of])
+}
+
+/// Where a driver is, sent by their phone on request or with a new trip
+/// status. Only the last position, no history.
+model DriverPosition {
+  driverId  String    @id
+  lat       Float?
+  lng       Float?
+  /// Metres.
+  accuracy  Float?
+  takenAt   DateTime?
+  /// AUTO, DRIVER (sent by hand) or STATUS.
+  source    String?
+  /// ALWAYS, IN_USE or DENIED; null = an app that can't send it.
+  allowed   String?
+  /// The last request, shown to the driver.
+  askedAt   DateTime?
+  askedById String?
+
+  driver User @relation(fields: [driverId], references: [id], onDelete: Cascade)
 }
 
 /// The dispatcher's plan for one truck on one day (planner "План на день"):

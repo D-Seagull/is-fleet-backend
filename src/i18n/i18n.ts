@@ -18,6 +18,9 @@ type Locale = (typeof SUPPORTED)[number];
 
 const messages: Record<Locale, Record<string, string>> = {
   uk: {
+    'driverLocation.askTitle': 'Де ви зараз?',
+    'driverLocation.askBody':
+      'Менеджер просить надіслати ваше місцезнаходження. Натисніть, щоб поділитися.',
     // push
     'push.newMessage': 'Нове повідомлення',
     'push.newLoading': 'Нове завантаження',
@@ -208,6 +211,9 @@ const messages: Record<Locale, Record<string, string>> = {
       'IS Fleet: компанія «{{company}}» хоче додати вас як водія. Підтвердіть або відхиліть: {{link}}',
   },
   en: {
+    'driverLocation.askTitle': 'Where are you now?',
+    'driverLocation.askBody':
+      'Your manager asks for your location. Tap to share it.',
     'push.newMessage': 'New message',
     'push.newLoading': 'New loading',
     'push.tripAssigned': 'Trip assigned',
@@ -388,6 +394,9 @@ const messages: Record<Locale, Record<string, string>> = {
       'IS Fleet: "{{company}}" wants to add you as a driver. Accept or decline: {{link}}',
   },
   pl: {
+    'driverLocation.askTitle': 'Gdzie teraz jesteś?',
+    'driverLocation.askBody':
+      'Menedżer prosi o Twoją lokalizację. Dotknij, aby ją udostępnić.',
     'push.newMessage': 'Nowa wiadomość',
     'push.newLoading': 'Nowy załadunek',
     'push.tripAssigned': 'Przydzielono trasę',
@@ -577,6 +586,9 @@ const messages: Record<Locale, Record<string, string>> = {
       'IS Fleet: firma „{{company}}” chce dodać Cię jako kierowcę. Zaakceptuj lub odrzuć: {{link}}',
   },
   lt: {
+    'driverLocation.askTitle': 'Kur dabar esate?',
+    'driverLocation.askBody':
+      'Vadybininkas prašo jūsų buvimo vietos. Palieskite, kad pasidalytumėte.',
     'push.newMessage': 'Nauja žinutė',
     'push.newLoading': 'Naujas pakrovimas',
     'push.tripAssigned': 'Priskirtas reisas',
@@ -758,6 +770,9 @@ const messages: Record<Locale, Record<string, string>> = {
       'IS Fleet: „{{company}}“ nori pridėti jus kaip vairuotoją. Patvirtinkite arba atmeskite: {{link}}',
   },
   ru: {
+    'driverLocation.askTitle': 'Где вы сейчас?',
+    'driverLocation.askBody':
+      'Менеджер просит отправить ваше местоположение. Нажмите, чтобы поделиться.',
     'push.newMessage': 'Новое сообщение',
     'push.newLoading': 'Новая погрузка',
     'push.tripAssigned': 'Назначен рейс',

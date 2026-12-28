@@ -8,15 +8,31 @@ import {
 } from './dto/map-notes.dto';
 import { MapNotesService } from './map-notes.service';
 
-const setup = (rows: { kind: string; value: unknown }[] = []) => {
+const setup = (
+  rows: { kind: string; value: unknown }[] = [],
+  sent: { lat: number; lng: number; takenAt: Date } | null = null,
+) => {
   const mapNote = {
     findMany: jest.fn().mockResolvedValue(rows),
     upsert: jest.fn().mockResolvedValue({}),
     deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
   };
+  const user = {
+    findUnique: jest.fn().mockResolvedValue({ companyId: 'c1' }),
+  };
+  const truck = {
+    findFirst: jest
+      .fn()
+      .mockResolvedValue({ currentDriver: { position: sent } }),
+  };
   return {
     mapNote,
-    service: new MapNotesService({ mapNote } as unknown as PrismaService),
+    truck,
+    service: new MapNotesService({
+      mapNote,
+      user,
+      truck,
+    } as unknown as PrismaService),
   };
 };
 
@@ -45,6 +61,43 @@ describe('MapNotesService', () => {
     expect(fresh.position).toMatchObject({ at });
     const old = await setup([position(13)]).service.get('u', 't', 't');
     expect(old.position).toBeNull();
+  });
+
+  it("shows the newer of the hand-set position and the driver's", async () => {
+    const hour = 3_600_000;
+    const now = Date.now();
+    const note = (at: unknown, ago: number) => ({
+      kind: 'POSITION',
+      value: { at, time: now - ago * hour, next: 's1' },
+    });
+    const sent = { lat: 50, lng: 10, takenAt: new Date(now - 2 * hour) };
+    const get = async (rows: { kind: string; value: unknown }[]) =>
+      (await setup(rows, sent).service.get('u', 't', 't')).position;
+
+    expect(await get([])).toEqual({
+      at: [50, 10],
+      time: now - 2 * hour,
+      next: null,
+    });
+    expect(await get([note([51, 14], 3)])).toMatchObject({
+      at: [50, 10],
+      next: 's1',
+    });
+    expect(await get([note([51, 14], 1)])).toMatchObject({ at: [51, 14] });
+    // Taken off by hand after it was sent.
+    expect(await get([note(null, 1)])).toBeNull();
+    expect(await get([note(null, 3)])).toMatchObject({ at: [50, 10] });
+  });
+
+  it("asks for the driver's position only within the caller's company", async () => {
+    const { service, truck } = setup();
+    await service.get('u', 't1', 't1');
+    expect(truck.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 't1', companyId: 'c1' } }),
+    );
+    truck.findFirst.mockClear();
+    await service.get('u', 'free', 'free');
+    expect(truck.findFirst).not.toHaveBeenCalled();
   });
 
   it('keeps a changed route, removes an empty one', async () => {

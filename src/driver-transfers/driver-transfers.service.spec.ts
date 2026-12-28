@@ -74,6 +74,7 @@ describe('DriverTransfersService', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       truck: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      driverPosition: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       $transaction: jest.fn().mockResolvedValue([]),
     };
     sms = { send: jest.fn().mockResolvedValue(undefined) };

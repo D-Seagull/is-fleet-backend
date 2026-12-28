@@ -680,6 +680,7 @@ export class UsersService {
       this.prisma.pushToken.deleteMany({ where: { userId: id } }),
       this.prisma.otpCode.deleteMany({ where: { userId: id } }),
       this.prisma.passwordResetToken.deleteMany({ where: { userId: id } }),
+      this.prisma.driverPosition.deleteMany({ where: { driverId: id } }),
       this.prisma.user.update({
         where: { id },
         data: {

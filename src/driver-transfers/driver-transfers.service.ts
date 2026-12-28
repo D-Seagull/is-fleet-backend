@@ -221,6 +221,19 @@ export class DriverTransfersService {
         where: { currentDriverId: driverId },
         data: { currentDriverId: null },
       }),
+      // Where they drove for the old company is not the new one's business.
+      this.prisma.driverPosition.updateMany({
+        where: { driverId },
+        data: {
+          lat: null,
+          lng: null,
+          accuracy: null,
+          takenAt: null,
+          source: null,
+          askedAt: null,
+          askedById: null,
+        },
+      }),
       this.prisma.user.update({
         where: { id: driverId },
         data: {
