@@ -13,6 +13,8 @@ import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateBillingDto } from './dto/update-billing.dto';
 import { HardDeleteCompanyDto } from './dto/hard-delete-company.dto';
 import { CompanyPurgeService } from './company-purge.service';
+import { UserPurgeService } from './user-purge.service';
+import { HardDeleteUserDto } from './dto/hard-delete-user.dto';
 import { JwtGuard } from '../auth/guards/jwt.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -27,6 +29,7 @@ export class AdminController {
   constructor(
     private adminService: AdminService,
     private purge: CompanyPurgeService,
+    private userPurge: UserPurgeService,
   ) {}
 
   @Roles('ADMIN')
@@ -143,5 +146,23 @@ export class AdminController {
     @GetUser('id') adminId: string,
   ) {
     return this.purge.hardDelete(id, adminId, dto.confirmName);
+  }
+
+  /** Dry run of a user's hard delete: everything that would go with them. */
+  @Roles('ADMIN')
+  @Get('users/:id/delete-preview')
+  userDeletePreview(@Param('id') id: string, @GetUser('id') adminId: string) {
+    return this.userPurge.preview(id, adminId);
+  }
+
+  /** Irreversible: removes one (test) person and all that hangs on them. */
+  @Roles('ADMIN')
+  @Post('users/:id/hard-delete')
+  hardDeleteUser(
+    @Param('id') id: string,
+    @Body() dto: HardDeleteUserDto,
+    @GetUser('id') adminId: string,
+  ) {
+    return this.userPurge.hardDelete(id, adminId, dto.confirmName);
   }
 }
