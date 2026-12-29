@@ -42,6 +42,50 @@ describe('shortLink', () => {
   });
 });
 
+describe('written coordinates', () => {
+  it.each([
+    `49°39'09"N 5°48'47.9"E`,
+    `49° 39' 9" N, 5° 48' 47.9" E`,
+    `49°39′09″N 5°48′47.9″E`,
+    `49°39'09''N 5°48'47.9''E`,
+    `N 49° 39.15' E 5° 48.798'`,
+    `N49.6525 E5.8133`,
+    '49.6525N, 5.8133E',
+    '49.6525° N, 5.8133° E',
+    '49.6525°, 5.8133°',
+    'E 5.8133 N 49.6525',
+    '49,6525 5,8133',
+    '49,6525, 5,8133',
+    '49,6525; 5,8133',
+    '(49.6525, 5.8133)',
+    '49.6525 5.8133',
+    'GPS: 49.6525, 5.8133',
+    'lat: 49.6525, lng: 5.8133',
+  ])('reads %s', (text) => {
+    const [lat, lng] = parsePosition(text)!;
+    expect(lat).toBeCloseTo(49.6525, 3);
+    expect(lng).toBeCloseTo(5.8133, 3);
+  });
+
+  it('knows west and south', () => {
+    expect(parsePosition('52.5N 1.5W')).toEqual([52.5, -1.5]);
+    expect(parsePosition('52.5 -1.5')).toEqual([52.5, -1.5]);
+  });
+
+  it.each([
+    '55 040',
+    '10 115',
+    'E14 5AB',
+    'E14 5',
+    'N10 5',
+    '253 01',
+    '8/2',
+    'Hauptstr. 5, 7',
+  ])('leaves %s to the address search', (text) =>
+    expect(parsePosition(text)).toBeNull(),
+  );
+});
+
 describe('findPosition', () => {
   const fetchMock = jest.spyOn(global, 'fetch');
   afterAll(() => fetchMock.mockRestore());

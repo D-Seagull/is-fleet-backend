@@ -74,11 +74,14 @@ export class RoadPlacesController {
     return { route: await this.routes.route(points, options) };
   }
 
-  /** Addresses that match the text, best first. */
+  /** Addresses that match the text, best first; coordinates in any writing. */
   @Roles('ADMIN', 'TEAMLEAD', 'MANAGER')
   @Post('address')
   @HttpCode(200)
   async address(@Body() dto: AddressSearchDto) {
+    const at = await findPosition(dto.text);
+    if (at)
+      return { found: [{ label: at.map((v) => v.toFixed(5)).join(', '), at }] };
     return { found: await this.addresses.find(dto.text) };
   }
 

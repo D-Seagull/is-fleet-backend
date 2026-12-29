@@ -31,6 +31,64 @@ function fromDegrees(text: string): LatLng | null {
   );
 }
 
+/** One half without its letter: 49.6525 | 49.6525° | 49° 39.15' | 49°39'09" */
+const HALF =
+  '(-?\\d{1,3}(?:\\.\\d+)?)\\s*(°)?\\s*' +
+  '(?:(\\d{1,2}(?:\\.\\d+)?)\\s*\'\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*"\\s*)?)?';
+const LETTER = '([NSEW])';
+/** "N 49.65 E 5.81", then "49.65N 5.81E" and no letters at all. */
+const BEFORE = new RegExp(`^${LETTER}\\s*${HALF}[\\s,;]*${LETTER}\\s*${HALF}$`);
+const AFTER = new RegExp(
+  `^${HALF}(?:${LETTER}[\\s,;]*|[\\s,;]+)${HALF}${LETTER}?$`,
+);
+
+type Half = { side?: string; parts: (string | undefined)[] };
+function halves(t: string): [Half, Half] | null {
+  const b = t.match(BEFORE);
+  if (b)
+    return [
+      { side: b[1], parts: b.slice(2, 6) },
+      { side: b[6], parts: b.slice(7, 11) },
+    ];
+  const a = t.match(AFTER);
+  return (
+    a && [
+      { side: a[5], parts: a.slice(1, 5) },
+      { side: a[10], parts: a.slice(6, 10) },
+    ]
+  );
+}
+
+/** Coordinates the way navigators, papers and drivers write them. */
+function fromWritten(text: string): LatLng | null {
+  const t = text
+    .toUpperCase()
+    .replace(/\b(?:GPS|LATITUDE|LONGITUDE|LAT|LONG|LNG|LON)\b[.:=]*/g, ' ')
+    .replace(/[()[\]]/g, ' ')
+    .replace(/''|[″”“]/g, '"')
+    .replace(/[′’‘]/g, "'")
+    .replace(/º/g, '°')
+    .trim();
+  // "49,6525 5,8133": a comma for the point.
+  const both =
+    halves(t) ??
+    (t.includes('.') ? null : halves(t.replace(/(\d),(\d{2,})/g, '$1.$2')));
+  if (!both) return null;
+  const [a, b] = both.map(({ side, parts: [whole = '', sign, min, sec] }) => {
+    const size = Math.abs(+whole) + +(min ?? 0) / 60 + +(sec ?? 0) / 3600;
+    return {
+      side,
+      // "55 040" is a Polish postcode, not a point in Russia.
+      sure: !!side || !!sign || whole.includes('.'),
+      value: +whole < 0 || side === 'S' || side === 'W' ? -size : size,
+    };
+  });
+  if (!a.sure || !b.sure || !a.side !== !b.side) return null;
+  const sides = `${a.side ?? 'N'}${b.side ?? 'E'}`;
+  if (/^[NS][EW]$/.test(sides)) return point(a.value, b.value);
+  return /^[EW][NS]$/.test(sides) ? point(b.value, a.value) : null;
+}
+
 /** The point in a Google Maps address: the place itself before the map's centre. */
 function fromUrl(url: string): LatLng | null {
   for (const re of [
@@ -51,9 +109,7 @@ export function parsePosition(text: string): LatLng | null {
   const plain = decode(text).trim();
   if (/https?:\/\//.test(plain)) return fromUrl(plain) ?? fromDegrees(plain);
   const m = plain.match(new RegExp(`^${PAIR}$`));
-  const spaced = plain.match(/^(-?\d{1,2}\.\d+)\s+(-?\d{1,3}\.\d+)$/);
-  const pair = m ?? spaced;
-  return pair ? point(+pair[1], +pair[2]) : fromDegrees(plain);
+  return m ? point(+m[1], +m[2]) : fromWritten(plain);
 }
 
 /** The short link the Google Maps app shares, if the text has one. */
