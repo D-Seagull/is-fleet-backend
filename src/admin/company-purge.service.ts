@@ -10,28 +10,20 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { SupabaseStorageService } from 'src/supabase-storage/supabase-storage.service';
 import { MessagesGateway } from 'src/messages/messages.gateway';
+import {
+  DryRunRollback,
+  PURGE_TX_OPTS as TX_OPTS,
+  describeError,
+  removeFiles,
+  type PurgeCounts,
+} from './purge-common';
 
 type Tx = Prisma.TransactionClient;
 
 /** Why a company can't be deleted right now (preview shows these). */
 export type PurgeGate = 'ownCompany' | 'active' | 'systemUser' | 'hasAdmin';
 
-export type PurgeCounts = Record<string, number>;
-
-/** Thrown inside the preview's transaction to roll the dry run back. */
-class DryRunRollback extends Error {
-  constructor(
-    readonly counts: PurgeCounts,
-    readonly files: number,
-  ) {
-    super('dry-run rollback');
-  }
-}
-
-// A demo company is small, but the purge is dozens of statements in one
-// transaction — give it room (same budget as the road-places sync).
-const TX_OPTS = { timeout: 120_000, maxWait: 20_000 };
-const FILE_BATCH = 100;
+export type { PurgeCounts };
 
 /**
  * Permanent removal of a company and everything it owns — for clearing demo
@@ -102,7 +94,7 @@ export class CompanyPurgeService {
           counts = e.counts;
           files = e.files;
         } else {
-          dryRunError = this.describe(e);
+          dryRunError = describeError(e);
           counts = await this.estimate(companyId);
           this.logger.warn(
             `purge dry run of ${companyId} failed: ${dryRunError}`,
@@ -166,7 +158,11 @@ export class CompanyPurgeService {
     }
 
     for (const id of userIds) this.gateway.disconnectSockets(id);
-    const filesFailed = await this.removeFiles(result.files);
+    const filesFailed = await removeFiles(
+      this.storage,
+      this.logger,
+      result.files,
+    );
 
     this.logger.warn(
       `COMPANY HARD-DELETED by admin ${adminId}: ${companyId} "${company.name}" ` +
@@ -506,32 +502,6 @@ export class CompanyPurgeService {
     await tx.company.delete({ where: { id: companyId } });
 
     return { counts: c, files };
-  }
-
-  /** Best-effort; returns how many paths could not be removed. */
-  private async removeFiles(paths: string[]): Promise<number> {
-    // Old rows may carry a full URL instead of a storage key — skip those.
-    const unique = [...new Set(paths)].filter((p) => !/^https?:\/\//i.test(p));
-    let failed = 0;
-    for (let i = 0; i < unique.length; i += FILE_BATCH) {
-      const [first, ...rest] = unique.slice(i, i + FILE_BATCH);
-      try {
-        await this.storage.deleteFile(first, ...rest);
-      } catch (e) {
-        failed += 1 + rest.length;
-        this.logger.warn(
-          `purge: ${1 + rest.length} files kept in storage: ${(e as Error).message}`,
-        );
-      }
-    }
-    return failed;
-  }
-
-  private describe(e: unknown): string {
-    if (e instanceof Prisma.PrismaClientKnownRequestError) {
-      return `${e.code} ${JSON.stringify(e.meta ?? {})}`;
-    }
-    return e instanceof Error ? e.message : String(e);
   }
 }
 

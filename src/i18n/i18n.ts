@@ -61,6 +61,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Файл більше не доступний',
     'errors.groupNotFound': 'Група не знайдена',
     'errors.companyNotFound': 'Компанія не знайдена',
+    'errors.cannotDeleteSelf': 'Не можна видалити власний акаунт',
+    'errors.userIsSystem': 'Це системний акаунт — видалити не можна',
+    'errors.userIsAdmin': 'Акаунт адміністратора видалити не можна',
+    'errors.userHasLinks':
+      'Не вдалося видалити: на людину ще посилаються інші записи',
 
     'errors.confirmNameMismatch': 'Назва не збігається — компанію не видалено',
 
@@ -252,6 +257,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'The file is no longer available',
     'errors.groupNotFound': 'Group not found',
     'errors.companyNotFound': 'Company not found',
+    'errors.cannotDeleteSelf': 'You can’t delete your own account',
+    'errors.userIsSystem': 'This is the system account — it can’t be deleted',
+    'errors.userIsAdmin': 'An administrator account can’t be deleted',
+    'errors.userHasLinks':
+      'Could not delete: other records still point at this person',
 
     'errors.confirmNameMismatch':
       'The name does not match — the company was not deleted',
@@ -435,6 +445,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Plik nie jest już dostępny',
     'errors.groupNotFound': 'Nie znaleziono grupy',
     'errors.companyNotFound': 'Nie znaleziono firmy',
+    'errors.cannotDeleteSelf': 'Nie można usunąć własnego konta',
+    'errors.userIsSystem': 'To konto systemowe — nie można go usunąć',
+    'errors.userIsAdmin': 'Konta administratora nie można usunąć',
+    'errors.userHasLinks':
+      'Nie udało się usunąć: inne rekordy wciąż wskazują na tę osobę',
 
     'errors.confirmNameMismatch':
       'Nazwa się nie zgadza — firma nie została usunięta',
@@ -627,6 +642,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Failas nebepasiekiamas',
     'errors.groupNotFound': 'Grupė nerasta',
     'errors.companyNotFound': 'Įmonė nerasta',
+    'errors.cannotDeleteSelf': 'Negalima ištrinti savo paskyros',
+    'errors.userIsSystem': 'Tai sisteminė paskyra — ištrinti negalima',
+    'errors.userIsAdmin': 'Administratoriaus paskyros ištrinti negalima',
+    'errors.userHasLinks':
+      'Nepavyko ištrinti: į šį žmogų vis dar nurodo kiti įrašai',
 
     'errors.confirmNameMismatch': 'Pavadinimas nesutampa — įmonė neištrinta',
 
@@ -811,6 +831,11 @@ const messages: Record<Locale, Record<string, string>> = {
     'errors.fileMissing': 'Файл больше не доступен',
     'errors.groupNotFound': 'Группа не найдена',
     'errors.companyNotFound': 'Компания не найдена',
+    'errors.cannotDeleteSelf': 'Нельзя удалить собственный аккаунт',
+    'errors.userIsSystem': 'Это системный аккаунт — удалить нельзя',
+    'errors.userIsAdmin': 'Аккаунт администратора удалить нельзя',
+    'errors.userHasLinks':
+      'Не удалось удалить: на человека ещё ссылаются другие записи',
 
     'errors.confirmNameMismatch': 'Название не совпадает — компания не удалена',
 
