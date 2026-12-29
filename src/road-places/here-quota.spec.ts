@@ -40,10 +40,10 @@ describe('HereQuotaService', () => {
     expect(db.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it('counts pictures and routes apart', async () => {
+  it('counts pictures and traffic apart', async () => {
     const q = quota('1000');
     await q.take('here');
-    await q.take('here-route');
+    await q.take('here-traffic');
     expect(db.$executeRaw).toHaveBeenCalledTimes(2);
   });
 

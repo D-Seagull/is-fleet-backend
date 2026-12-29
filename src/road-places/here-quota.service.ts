@@ -4,15 +4,13 @@ import { PrismaService } from '../prisma/prisma.service';
 
 /**
  * What HERE counts apart, each with its own free allowance a month: 30 000
- * pictures, as many of traffic, 5 000 routes, 30 000 searches. The defaults are low on purpose:
- * every server together shares one allowance. `batch` = taken from the
+ * pictures, as many of traffic. The defaults are low on purpose: every server
+ * together shares one allowance. `batch` = taken from the
  * database at once, so that a picture doesn't cost a query.
  */
 const KINDS = {
   here: { env: 'HERE_MONTHLY_LIMIT', limit: 5_000, batch: 50 },
   'here-traffic': { env: 'HERE_TRAFFIC_LIMIT', limit: 5_000, batch: 10 },
-  'here-route': { env: 'HERE_ROUTE_LIMIT', limit: 800, batch: 5 },
-  'here-search': { env: 'HERE_SEARCH_LIMIT', limit: 5_000, batch: 5 },
 } as const;
 export type HereKind = keyof typeof KINDS;
 
