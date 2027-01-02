@@ -26,9 +26,21 @@ const previewRe = process.env.CORS_PREVIEW_ORIGIN_RE
   ? new RegExp(process.env.CORS_PREVIEW_ORIGIN_RE, 'i')
   : null;
 
+// The browser extension (is-fleet-extension) calls us from its own origin,
+// chrome-extension://<id>; comma-separated. Kept apart from allowedExact on
+// purpose: it signs in with tokens in the body, like the phone apps, so it
+// passes CORS but must never use the web app's refresh cookie
+// (isAllowedOrigin → assertCookieOrigin keeps refusing it).
+const extensionOrigins = new Set(
+  (process.env.EXTENSION_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => o.startsWith('chrome-extension://')),
+);
+
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-/** True when a browser at `origin` may make credentialed calls to us. */
+/** True when a browser at `origin` may use the web app's refresh cookie. */
 export function isAllowedOrigin(origin: string): boolean {
   if (!IS_PROD) return true;
   return allowedExact.has(origin) || !!previewRe?.test(origin);
@@ -41,7 +53,9 @@ type OriginFn = (
 
 export const corsOrigin: true | OriginFn = IS_PROD
   ? (origin, cb) => {
-      if (!origin || isAllowedOrigin(origin)) return cb(null, true);
+      if (!origin || isAllowedOrigin(origin) || extensionOrigins.has(origin)) {
+        return cb(null, true);
+      }
       return cb(new Error(`Origin not allowed by CORS: ${origin}`));
     }
   : true;
